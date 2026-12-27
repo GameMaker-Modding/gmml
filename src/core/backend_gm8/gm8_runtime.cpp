@@ -999,6 +999,8 @@ void Gm8Runtime::ensure_asset_cache() {
     asset_cache_built_ = true;
 
     // Scan all 9 GM8 named resource tables once in GM8 Code_Constant_Find priority order for O(1) lookups.
+    // Note: Large fangames (e.g. Kamilia 3) can have 500+ deleted-slot gaps at the start of tables,
+    // so use a generous empty-streak window (4096) and walk `room_first` -> `room_next` for rooms.
     struct ResourceTable {
         const char* exists_fn;
         const char* name_fn;
@@ -1012,18 +1014,49 @@ void Gm8Runtime::ensure_asset_cache() {
         {"font_exists",       "font_get_name"},
         {"timeline_exists",   "timeline_get_name"},
         {"script_exists",     "script_get_name"},
-        {"room_exists",       "room_get_name"},
     };
 
     for (const auto& tbl : kTables) {
         if (!lookup_builtin(tbl.exists_fn) || !lookup_builtin(tbl.name_fn)) continue;
         int32_t empty_streak = 0;
-        for (int32_t idx = 0; idx < 16384 && empty_streak < 256; ++idx) {
+        for (int32_t idx = 0; idx < 32768 && empty_streak < 4096; ++idx) {
             GMValue arg = GMValue::make_real(static_cast<double>(idx));
             auto ex = call_builtin(tbl.exists_fn, std::span(&arg, 1));
             if (ex && ex->as_bool()) {
                 empty_streak = 0;
                 auto nm = call_builtin(tbl.name_fn, std::span(&arg, 1));
+                if (nm && nm->is_string() && !nm->str_val.empty()) {
+                    asset_cache_.emplace(nm->str_val, idx);
+                }
+            } else {
+                ++empty_streak;
+            }
+        }
+    }
+
+    // Walk rooms via `room_first` -> `room_next` so arbitrary deleted-room gaps are never missed.
+    if (lookup_builtin("room_get_name") && lookup_builtin("room_next")) {
+        auto cur_v = get_builtin_var("room_first");
+        int32_t cur = cur_v ? static_cast<int32_t>(cur_v->as_real(-1.0)) : -1;
+        for (int32_t guard = 0; cur >= 0 && guard < 32768; ++guard) {
+            GMValue arg = GMValue::make_real(static_cast<double>(cur));
+            auto nm = call_builtin("room_get_name", std::span(&arg, 1));
+            if (nm && nm->is_string() && !nm->str_val.empty()) {
+                asset_cache_.emplace(nm->str_val, cur);
+            }
+            auto nxt = call_builtin("room_next", std::span(&arg, 1));
+            const int32_t next_id = nxt ? static_cast<int32_t>(nxt->as_real(-1.0)) : -1;
+            if (next_id < 0 || next_id == cur) break;
+            cur = next_id;
+        }
+    } else if (lookup_builtin("room_exists") && lookup_builtin("room_get_name")) {
+        int32_t empty_streak = 0;
+        for (int32_t idx = 0; idx < 32768 && empty_streak < 4096; ++idx) {
+            GMValue arg = GMValue::make_real(static_cast<double>(idx));
+            auto ex = call_builtin("room_exists", std::span(&arg, 1));
+            if (ex && ex->as_bool()) {
+                empty_streak = 0;
+                auto nm = call_builtin("room_get_name", std::span(&arg, 1));
                 if (nm && nm->is_string() && !nm->str_val.empty()) {
                     asset_cache_.emplace(nm->str_val, idx);
                 }
