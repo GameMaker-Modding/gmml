@@ -28,11 +28,11 @@ struct ModPackResult {
 // Returns true if the path ends with .gmmod or .zip (case-insensitive).
 bool is_mod_package_extension(const std::wstring& path);
 
-// Validate and install (or upgrade while preserving data/) a .gmmod or .zip package into <mods_dir>/<id>/.
+// Validate and install (or cleanly upgrade) a .gmmod or .zip package into <mods_dir>/<id>/.
 ModInstallResult install_mod_package(const std::wstring& archive_path,
                                      const std::wstring& mods_dir);
 
-// Pack an installed mod directory into a .gmmod (ZIP) archive, excluding user data/ and junk files.
+// Pack an installed mod directory into a .gmmod (ZIP) archive, excluding VCS and OS junk files.
 ModPackResult pack_mod_directory(const std::wstring& mod_dir,
                                  const std::wstring& output_path);
 

@@ -82,8 +82,10 @@ gmml/
 │   │   └── script/               # QuickJS-NG engine & mod manager
 │   ├── injector_x86/             # Builds gmml_inject_x86.exe for WOW64 injection
 │   └── launcher/                 # Builds gmml_launcher.exe (Win32 + D3D11 + ImGui)
-└── mods/
-    └── example_hud/              # Reference mod verifying Phase 1 closed loop
+├── mods/
+│   └── example_hud/              # Read-only mod code & bundled assets
+└── data/
+    └── <mod_id>/                 # Persistent per-mod user data, configs, and custom assets
 ```
 
 ## Build

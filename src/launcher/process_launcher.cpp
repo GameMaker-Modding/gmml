@@ -580,6 +580,7 @@ struct ScopedEnvVar {
 LaunchResult launch_and_inject_game(const std::wstring& exe_path,
                                     const std::wstring& bin_dir,
                                     const std::wstring& mods_dir,
+                                    const std::wstring& data_dir,
                                     const std::vector<std::string>& enabled_mods,
                                     const std::wstring& extra_args) {
     std::wstring target_exe    = exe_path;
@@ -613,10 +614,11 @@ LaunchResult launch_and_inject_game(const std::wstring& exe_path,
         }
     }
 
-    // Pass per-game enabled mod IDs as a UTF-8 JSON array so both x64 direct launch
-    // and x86 helper launch inherit the exact selection (including explicit empty "[]").
+    // Pass per-game enabled mod IDs and data root directory via environment so both
+    // x64 direct launch and x86 helper launch inherit the exact configuration.
     const std::wstring enabled_json_w = utf8_to_wide(nlohmann::json(enabled_mods).dump());
     ScopedEnvVar env_enabled(L"GMML_ENABLED_MODS", enabled_json_w);
+    ScopedEnvVar env_data(L"GMML_DATA_DIR", data_dir);
 
     const std::filesystem::path bin(bin_dir);
     if (info.arch == PeArch::X64) {

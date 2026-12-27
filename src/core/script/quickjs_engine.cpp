@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <winioctl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwctype>
@@ -44,14 +45,24 @@ bool is_path_within_dir(const std::filesystem::path& candidate_canon,
     return r.back() == L'\\' || r.back() == L'/' || c[r.size()] == L'\\' || c[r.size()] == L'/';
 }
 
-bool resolve_sandbox_path(const std::wstring& data_dir, const std::string& rel_utf8, std::filesystem::path& out_path) {
-    if (data_dir.empty() || rel_utf8.empty()) return false;
+bool resolve_sandbox_path(const std::wstring& base_dir, const std::string& rel_utf8,
+                          std::filesystem::path& out_path, bool allow_root = false) {
+    if (base_dir.empty()) return false;
     std::error_code ec;
-    std::filesystem::path base = std::filesystem::weakly_canonical(std::filesystem::path(data_dir), ec);
+    std::filesystem::path base = std::filesystem::weakly_canonical(std::filesystem::path(base_dir), ec);
     if (ec) return false;
-    std::filesystem::path candidate = std::filesystem::weakly_canonical(base / utf8_to_wide(rel_utf8), ec);
+    if (rel_utf8.empty()) {
+        if (!allow_root) return false;
+        out_path = base;
+        return true;
+    }
+    std::filesystem::path rel_p(utf8_to_wide(rel_utf8));
+    if (rel_p.is_absolute() || rel_p.has_root_name() || rel_p.has_root_directory()) {
+        return false;
+    }
+    std::filesystem::path candidate = std::filesystem::weakly_canonical(base / rel_p, ec);
     if (ec || !is_path_within_dir(candidate, base)) {
-        return false; // Prevent directory traversal outside mod data_dir
+        return false; // Prevent directory traversal outside sandbox root
     }
     out_path = candidate;
     return true;
@@ -94,7 +105,13 @@ int json_module_init(JSContext* ctx, JSModuleDef* m) {
 bool set_module_import_meta(JSContext* ctx, JSModuleDef* m, const char* module_name, bool is_main) {
     JSValue meta = JS_GetImportMeta(ctx, m);
     if (JS_IsException(meta)) return false;
-    const std::string url = std::string("gmml://") + (module_name ? module_name : "");
+    std::string url;
+    const std::string_view sv(module_name ? module_name : "");
+    if (sv.rfind("data:", 0) == 0) {
+        url = std::string("gmml-data://") + std::string(sv.substr(5));
+    } else {
+        url = std::string("gmml://") + std::string(sv);
+    }
     JS_DefinePropertyValueStr(ctx, meta, "url", JS_NewString(ctx, url.c_str()), JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx, meta, "main", JS_NewBool(ctx, is_main ? 1 : 0), JS_PROP_C_W_E);
     JS_FreeValue(ctx, meta);
@@ -225,7 +242,12 @@ char* QuickJsEngine::js_module_normalize(JSContext* ctx, const char* module_base
         return nullptr;
     }
 
-    const std::string_view base_sv(module_base_name);
+    std::string_view base_sv(module_base_name);
+    const bool base_is_data = (base_sv.rfind("data:", 0) == 0);
+    if (base_is_data) {
+        base_sv.remove_prefix(5);
+    }
+
     const size_t slash = base_sv.find('/');
     if (slash == std::string_view::npos) {
         JS_ThrowReferenceError(ctx, "Cannot import '%s' outside a mod module", module_name);
@@ -233,40 +255,61 @@ char* QuickJsEngine::js_module_normalize(JSContext* ctx, const char* module_base
     }
 
     const std::string mod_id(base_sv.substr(0, slash));
-    auto it = self->mod_dirs_.find(mod_id);
-    if (it == self->mod_dirs_.end()) {
-        JS_ThrowReferenceError(ctx, "Unknown mod context '%s' while importing '%s'", mod_id.c_str(), module_name);
-        return nullptr;
-    }
-
     const std::string_view spec(module_name);
+    const bool spec_is_data = (spec.rfind("data:", 0) == 0);
     const bool is_relative =
-        spec == "." || spec == ".." ||
-        spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0 ||
-        spec.rfind(".\\", 0) == 0 || spec.rfind("..\\", 0) == 0;
-    if (!is_relative) {
+        !spec_is_data && (
+            spec == "." || spec == ".." ||
+            spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0 ||
+            spec.rfind(".\\", 0) == 0 || spec.rfind("..\\", 0) == 0);
+
+    if (!spec_is_data && !is_relative) {
         JS_ThrowReferenceError(
-            ctx, "Cannot import '%s': only relative imports ('./...' or '../...') within the same mod are supported",
+            ctx,
+            "Cannot import '%s': only relative imports ('./...' or '../...') or 'data:...' imports within the same mod are supported",
             module_name);
         return nullptr;
     }
 
+    const bool target_is_data = spec_is_data || base_is_data;
+    const auto& root_map = target_is_data ? self->mod_data_dirs_ : self->mod_dirs_;
+    auto it = root_map.find(mod_id);
+    if (it == root_map.end()) {
+        JS_ThrowReferenceError(ctx, "Unknown mod context '%s' while importing '%s'", mod_id.c_str(), module_name);
+        return nullptr;
+    }
+
     std::error_code ec;
-    const auto mod_root = std::filesystem::weakly_canonical(std::filesystem::path(it->second), ec);
+    const auto sandbox_root = std::filesystem::weakly_canonical(std::filesystem::path(it->second), ec);
     if (ec) {
         JS_ThrowReferenceError(ctx, "Cannot resolve mod root while importing '%s'", module_name);
         return nullptr;
     }
 
-    const std::filesystem::path base_rel(utf8_to_wide(std::string(base_sv.substr(slash + 1))));
-    const std::filesystem::path base_dir = (mod_root / base_rel).parent_path();
-    const std::filesystem::path raw_target = base_dir / utf8_to_wide(std::string(spec));
+    std::filesystem::path raw_target;
+    if (spec_is_data) {
+        const std::string_view sub = spec.substr(5);
+        if (sub.empty()) {
+            JS_ThrowReferenceError(ctx, "Empty 'data:' module specifier");
+            return nullptr;
+        }
+        const std::filesystem::path sub_p(utf8_to_wide(std::string(sub)));
+        if (sub_p.is_absolute() || sub_p.has_root_name() || sub_p.has_root_directory()) {
+            JS_ThrowReferenceError(ctx, "Import '%s' escapes mod data directory '%s'", module_name, mod_id.c_str());
+            return nullptr;
+        }
+        raw_target = sandbox_root / sub_p;
+    } else {
+        const std::filesystem::path base_rel(utf8_to_wide(std::string(base_sv.substr(slash + 1))));
+        const std::filesystem::path base_dir = (sandbox_root / base_rel).parent_path();
+        raw_target = base_dir / utf8_to_wide(std::string(spec));
+    }
 
     auto try_candidate = [&](const std::filesystem::path& p, std::filesystem::path& out_canon) -> bool {
         std::error_code cec;
         if (!std::filesystem::is_regular_file(p, cec) || cec) return false;
         auto canon = std::filesystem::weakly_canonical(p, cec);
-        if (cec || !is_path_within_dir(canon, mod_root)) return false;
+        if (cec || !is_path_within_dir(canon, sandbox_root)) return false;
         out_canon = std::move(canon);
         return true;
     };
@@ -280,24 +323,26 @@ char* QuickJsEngine::js_module_normalize(JSContext* ctx, const char* module_base
         try_candidate(raw_target / L"index.mjs", resolved);
 
     if (!found) {
-        // Distinguish path traversal outside the mod directory from missing file.
         std::error_code tec;
         auto attempted = std::filesystem::weakly_canonical(raw_target, tec);
-        if (!tec && !is_path_within_dir(attempted, mod_root)) {
-            JS_ThrowReferenceError(ctx, "Import '%s' escapes mod directory '%s'", module_name, mod_id.c_str());
+        if (!tec && !is_path_within_dir(attempted, sandbox_root)) {
+            JS_ThrowReferenceError(
+                ctx, "Import '%s' escapes mod %s directory '%s'",
+                module_name, target_is_data ? "data" : "", mod_id.c_str());
         } else {
             JS_ThrowReferenceError(ctx, "Cannot find module '%s' imported from '%s'", module_name, module_base_name);
         }
         return nullptr;
     }
 
-    const auto rel = std::filesystem::relative(resolved, mod_root, ec);
+    const auto rel = std::filesystem::relative(resolved, sandbox_root, ec);
     if (ec || rel.empty()) {
         JS_ThrowReferenceError(ctx, "Failed to normalize module '%s'", module_name);
         return nullptr;
     }
 
-    const std::string canonical_name = mod_id + "/" + wide_to_utf8(rel.generic_wstring());
+    const std::string canonical_name =
+        (target_is_data ? "data:" : "") + mod_id + "/" + wide_to_utf8(rel.generic_wstring());
     char* out = static_cast<char*>(js_malloc(ctx, canonical_name.size() + 1));
     if (!out) return nullptr;
     std::memcpy(out, canonical_name.c_str(), canonical_name.size() + 1);
@@ -312,7 +357,12 @@ JSModuleDef* QuickJsEngine::js_module_loader(JSContext* ctx, const char* module_
         return nullptr;
     }
 
-    const std::string_view name_sv(module_name);
+    std::string_view name_sv(module_name);
+    const bool is_data = (name_sv.rfind("data:", 0) == 0);
+    if (is_data) {
+        name_sv.remove_prefix(5);
+    }
+
     const size_t slash = name_sv.find('/');
     if (slash == std::string_view::npos) {
         JS_ThrowReferenceError(ctx, "Invalid canonical module name '%s'", module_name);
@@ -320,18 +370,19 @@ JSModuleDef* QuickJsEngine::js_module_loader(JSContext* ctx, const char* module_
     }
 
     const std::string mod_id(name_sv.substr(0, slash));
-    auto it = self->mod_dirs_.find(mod_id);
-    if (it == self->mod_dirs_.end()) {
+    const auto& root_map = is_data ? self->mod_data_dirs_ : self->mod_dirs_;
+    auto it = root_map.find(mod_id);
+    if (it == root_map.end()) {
         JS_ThrowReferenceError(ctx, "Unknown mod '%s' for module '%s'", mod_id.c_str(), module_name);
         return nullptr;
     }
 
     std::error_code ec;
-    const auto mod_root = std::filesystem::weakly_canonical(std::filesystem::path(it->second), ec);
+    const auto sandbox_root = std::filesystem::weakly_canonical(std::filesystem::path(it->second), ec);
     const auto full_path = std::filesystem::weakly_canonical(
-        mod_root / utf8_to_wide(std::string(name_sv.substr(slash + 1))), ec);
-    if (ec || !is_path_within_dir(full_path, mod_root)) {
-        JS_ThrowReferenceError(ctx, "Module '%s' escapes mod directory", module_name);
+        sandbox_root / utf8_to_wide(std::string(name_sv.substr(slash + 1))), ec);
+    if (ec || !is_path_within_dir(full_path, sandbox_root)) {
+        JS_ThrowReferenceError(ctx, "Module '%s' escapes mod sandbox directory", module_name);
         return nullptr;
     }
 
@@ -536,6 +587,16 @@ void QuickJsEngine::invoke_void_callback(uint64_t hook_id) {
     JSValue ret = JS_Call(js_ctx_, fn, JS_UNDEFINED, 0, nullptr);
     if (JS_IsException(ret)) {
         log_error(active_mod_id_, "JS callback error: " + format_js_exception(js_ctx_));
+    } else {
+        tick();
+        if (JS_IsPromise(ret)) {
+            JS_PromiseMarkAsHandled(js_ctx_, ret);
+            if (JS_PromiseState(js_ctx_, ret) == JS_PROMISE_REJECTED) {
+                JSValue reason = JS_PromiseResult(js_ctx_, ret);
+                log_error(active_mod_id_, "JS async callback error: " + format_js_error_value(js_ctx_, reason));
+                JS_FreeValue(js_ctx_, reason);
+            }
+        }
     }
     JS_FreeValue(js_ctx_, ret);
     JS_FreeValue(js_ctx_, fn);
@@ -567,6 +628,16 @@ void QuickJsEngine::invoke_room_callback(uint64_t hook_id, const RoomHookContext
     JSValue ret = JS_Call(js_ctx_, fn, JS_UNDEFINED, 1, &arg);
     if (JS_IsException(ret)) {
         log_error(active_mod_id_, "JS room callback error: " + format_js_exception(js_ctx_));
+    } else {
+        tick();
+        if (JS_IsPromise(ret)) {
+            JS_PromiseMarkAsHandled(js_ctx_, ret);
+            if (JS_PromiseState(js_ctx_, ret) == JS_PROMISE_REJECTED) {
+                JSValue reason = JS_PromiseResult(js_ctx_, ret);
+                log_error(active_mod_id_, "JS async room callback error: " + format_js_error_value(js_ctx_, reason));
+                JS_FreeValue(js_ctx_, reason);
+            }
+        }
     }
     JS_FreeValue(js_ctx_, ret);
     JS_FreeValue(js_ctx_, fn);
@@ -620,6 +691,7 @@ void QuickJsEngine::invoke_event_callback(uint64_t hook_id, EventHookContext& ev
     JS_FreeValue(js_ctx_, fn);
     JS_FreeValue(js_ctx_, arg);
 
+    tick();
     active_mod_id_   = prev_owner;
     active_mod_dir_  = prev_mod_dir;
     active_data_dir_ = prev_data_dir;
@@ -748,6 +820,7 @@ void QuickJsEngine::invoke_call_callback(uint64_t hook_id, BuiltinCallContext& c
     JS_FreeValue(js_ctx_, fn);
     JS_FreeValue(js_ctx_, arg);
 
+    tick();
     active_mod_id_   = prev_owner;
     active_mod_dir_  = prev_mod_dir;
     active_data_dir_ = prev_data_dir;
@@ -868,12 +941,15 @@ void QuickJsEngine::install_globals() {
     JS_SetPropertyStr(js_ctx_, gm_obj, "hook_remove",                JS_NewCFunction(js_ctx_, js_gm_off_hook, "hook_remove", 1));
     JS_SetPropertyStr(js_ctx_, global, "gm", gm_obj);
 
-    // fs (sandboxed to active mod's data/ folder + asset_path bridge for GMS sandbox)
+    // fs (sandboxed to active mod's data/<mod_id>/ folder + asset bridges for GMS sandbox)
     JSValue fs_obj = JS_NewObject(js_ctx_);
-    JS_SetPropertyStr(js_ctx_, fs_obj, "read_text",  JS_NewCFunction(js_ctx_, js_fs_read_text, "read_text", 1));
-    JS_SetPropertyStr(js_ctx_, fs_obj, "write_text", JS_NewCFunction(js_ctx_, js_fs_write_text, "write_text", 2));
-    JS_SetPropertyStr(js_ctx_, fs_obj, "exists",     JS_NewCFunction(js_ctx_, js_fs_exists, "exists", 1));
-    JS_SetPropertyStr(js_ctx_, fs_obj, "asset_path", JS_NewCFunction(js_ctx_, js_fs_asset_path, "asset_path", 1));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "read_text",       JS_NewCFunction(js_ctx_, js_fs_read_text, "read_text", 1));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "write_text",      JS_NewCFunction(js_ctx_, js_fs_write_text, "write_text", 2));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "exists",          JS_NewCFunction(js_ctx_, js_fs_exists, "exists", 1));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "is_dir",          JS_NewCFunction(js_ctx_, js_fs_is_dir, "is_dir", 0));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "list_dir",        JS_NewCFunction(js_ctx_, js_fs_list_dir, "list_dir", 0));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "asset_path",      JS_NewCFunction(js_ctx_, js_fs_asset_path, "asset_path", 1));
+    JS_SetPropertyStr(js_ctx_, fs_obj, "data_asset_path", JS_NewCFunction(js_ctx_, js_fs_data_asset_path, "data_asset_path", 1));
     JS_SetPropertyStr(js_ctx_, global, "fs", fs_obj);
 
     // Register all built-in GML numeric constants directly onto globalThis.
@@ -1301,16 +1377,21 @@ JSValue QuickJsEngine::js_gm_font_add(JSContext* ctx, JSValueConst, int argc, JS
     const bool italic = (argc >= 4) && (JS_ToBool(ctx, argv[3]) > 0);
 
     std::filesystem::path font_file;
+    const bool is_data_font = (name.rfind("data:", 0) == 0);
     const bool looks_like_file =
+        is_data_font ||
         ends_with_ci(name, ".ttf") || ends_with_ci(name, ".otf") ||
         ends_with_ci(name, ".ttc") || ends_with_ci(name, ".fon") ||
         name.find('/') != std::string::npos || name.find('\\') != std::string::npos;
 
     if (looks_like_file) {
-        const std::wstring base_dir = !self->active_mod_dir_.empty()
-                                          ? self->active_mod_dir_
-                                          : CoreApp::instance().mods_dir();
-        if (!resolve_sandbox_path(base_dir, name, font_file)) {
+        const std::wstring base_dir = is_data_font
+                                          ? self->active_data_dir_
+                                          : (!self->active_mod_dir_.empty()
+                                                 ? self->active_mod_dir_
+                                                 : CoreApp::instance().mods_dir());
+        const std::string rel_font = is_data_font ? name.substr(5) : name;
+        if (!resolve_sandbox_path(base_dir, rel_font, font_file)) {
             log_warn(self->active_mod_id_, "font_add rejected invalid/out-of-sandbox font path: " + name);
             return JS_NewInt32(ctx, -1);
         }
@@ -1584,9 +1665,62 @@ JSValue QuickJsEngine::js_fs_exists(JSContext* ctx, JSValueConst, int argc, JSVa
     if (!rel) return JS_FALSE;
 
     std::filesystem::path p;
-    bool ok = resolve_sandbox_path(self->active_data_dir_, rel, p) && std::filesystem::exists(p);
+    std::error_code ec;
+    const bool ok = resolve_sandbox_path(self->active_data_dir_, rel, p) && std::filesystem::exists(p, ec) && !ec;
     JS_FreeCString(ctx, rel);
     return JS_NewBool(ctx, ok ? 1 : 0);
+}
+
+JSValue QuickJsEngine::js_fs_is_dir(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = from_ctx(ctx);
+    if (!self) return JS_FALSE;
+
+    std::string rel;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        const char* s = JS_ToCString(ctx, argv[0]);
+        if (!s) return JS_FALSE;
+        rel = s;
+        JS_FreeCString(ctx, s);
+    }
+
+    std::filesystem::path p;
+    std::error_code ec;
+    const bool ok = resolve_sandbox_path(self->active_data_dir_, rel, p, true) &&
+                    std::filesystem::is_directory(p, ec) && !ec;
+    return JS_NewBool(ctx, ok ? 1 : 0);
+}
+
+JSValue QuickJsEngine::js_fs_list_dir(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = from_ctx(ctx);
+    JSValue arr = JS_NewArray(ctx);
+    if (!self) return arr;
+
+    std::string rel;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        const char* s = JS_ToCString(ctx, argv[0]);
+        if (!s) return arr;
+        rel = s;
+        JS_FreeCString(ctx, s);
+    }
+
+    std::filesystem::path dir;
+    std::error_code ec;
+    if (!resolve_sandbox_path(self->active_data_dir_, rel, dir, true) ||
+        !std::filesystem::is_directory(dir, ec) || ec) {
+        return arr;
+    }
+
+    std::vector<std::string> names;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        names.push_back(wide_to_utf8(entry.path().filename().wstring()));
+    }
+    std::sort(names.begin(), names.end());
+
+    for (uint32_t i = 0; i < static_cast<uint32_t>(names.size()); ++i) {
+        JS_SetPropertyUint32(ctx, arr, i, JS_NewStringLen(ctx, names[i].c_str(), names[i].size()));
+    }
+    return arr;
 }
 
 namespace {
@@ -1678,29 +1812,51 @@ bool create_ntfs_junction(const std::wstring& link_dir, const std::wstring& targ
 } // namespace
 
 void QuickJsEngine::cleanup_asset_bridge() {
-    if (!gms_junction_dir_.empty()) {
-        const DWORD attrs = GetFileAttributesW(gms_junction_dir_.c_str());
-        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-            // Only removes the NTFS reparse point itself; never touches target mod files.
-            RemoveDirectoryW(gms_junction_dir_.c_str());
+    auto cleanup_one = [](SandboxBridge& b) {
+        if (!b.junction_dir.empty()) {
+            const DWORD attrs = GetFileAttributesW(b.junction_dir.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                // Only removes the NTFS reparse point itself; never touches target mod/data files.
+                RemoveDirectoryW(b.junction_dir.c_str());
+            }
+            b.junction_dir.clear();
         }
-        gms_junction_dir_.clear();
-    }
-    if (!gms_cache_dir_.empty()) {
-        std::error_code ec;
-        std::filesystem::remove_all(gms_cache_dir_, ec);
-        gms_cache_dir_.clear();
-    }
-    gms_junction_attempted_ = false;
+        if (!b.cache_dir.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(b.cache_dir, ec);
+            b.cache_dir.clear();
+        }
+        b.junction_attempted = false;
+    };
+    cleanup_one(mods_bridge_);
+    cleanup_one(data_bridge_);
 }
 
-std::string QuickJsEngine::resolve_mod_asset_for_engine(const std::filesystem::path& src_path) {
+std::string QuickJsEngine::resolve_asset_for_engine(const std::filesystem::path& src_path,
+                                                    const std::wstring& host_root_dir,
+                                                    const wchar_t* junction_name,
+                                                    const wchar_t* cache_name,
+                                                    SandboxBridge& bridge) {
     if (!runtime_) return wide_to_utf8(src_path.wstring());
 
     const auto kind = runtime_->get_info().kind;
-    // GM8 has no filesystem sandbox: pass the real absolute path directly.
+    // GM8 has no filesystem sandbox: pass the real absolute path directly (with 8.3 ASCII fallback on GM8.0).
     if (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81) {
-        return wide_to_utf8(src_path.wstring());
+        std::wstring wp = src_path.wstring();
+        if (kind == GMRuntimeKind::GM80) {
+            bool non_ascii = false;
+            for (wchar_t ch : wp) {
+                if (ch > 0x7F) { non_ascii = true; break; }
+            }
+            if (non_ascii) {
+                wchar_t short_buf[MAX_PATH] = {};
+                const DWORD len = GetShortPathNameW(wp.c_str(), short_buf, MAX_PATH);
+                if (len > 0 && len < MAX_PATH) {
+                    wp.assign(short_buf, len);
+                }
+            }
+        }
+        return wide_to_utf8(wp);
     }
 
     // GMS1 / GMS2 enforce a filesystem sandbox allowing `game_save_id` (%LOCALAPPDATA%\<Game>\).
@@ -1715,26 +1871,26 @@ std::string QuickJsEngine::resolve_mod_asset_for_engine(const std::filesystem::p
     }
 
     std::error_code ec;
-    const std::filesystem::path mods_root = std::filesystem::weakly_canonical(CoreApp::instance().mods_dir(), ec);
+    const std::filesystem::path host_root = std::filesystem::weakly_canonical(host_root_dir, ec);
     const std::filesystem::path abs_src   = std::filesystem::weakly_canonical(src_path, ec);
-    const std::filesystem::path rel_from_mods = std::filesystem::relative(abs_src, mods_root, ec);
-    if (ec || rel_from_mods.empty() || rel_from_mods.wstring().rfind(L"..", 0) == 0) {
+    const std::filesystem::path rel_from_root = std::filesystem::relative(abs_src, host_root, ec);
+    if (ec || rel_from_root.empty() || rel_from_root.wstring().rfind(L"..", 0) == 0) {
         return wide_to_utf8(src_path.wstring());
     }
 
-    // Strategy 1: Zero-copy NTFS Directory Junction (<game_save_id>\_gmml_mods -> <mods_dir>),
+    // Strategy 1: Zero-copy NTFS Directory Junction (<game_save_id>\<junction_name> -> <host_root>),
     // verified directly against the game's own sandboxed `file_exists()` built-in.
-    if (!gms_junction_attempted_) {
-        gms_junction_attempted_ = true;
-        const std::filesystem::path junc = std::filesystem::path(sandbox_root) / L"_gmml_mods";
-        if (create_ntfs_junction(junc.wstring(), mods_root.wstring())) {
-            gms_junction_dir_ = junc.wstring();
-            log_info("QuickJS", "Bridged mods folder into GMS sandbox via NTFS junction: " + wide_to_utf8(gms_junction_dir_));
+    if (!bridge.junction_attempted) {
+        bridge.junction_attempted = true;
+        const std::filesystem::path junc = std::filesystem::path(sandbox_root) / junction_name;
+        if (create_ntfs_junction(junc.wstring(), host_root.wstring())) {
+            bridge.junction_dir = junc.wstring();
+            log_info("QuickJS", "Bridged folder into GMS sandbox via NTFS junction: " + wide_to_utf8(bridge.junction_dir));
         }
     }
 
-    if (!gms_junction_dir_.empty()) {
-        const std::filesystem::path junc_file = std::filesystem::path(gms_junction_dir_) / rel_from_mods;
+    if (!bridge.junction_dir.empty()) {
+        const std::filesystem::path junc_file = std::filesystem::path(bridge.junction_dir) / rel_from_root;
         const std::string junc_utf8 = wide_to_utf8(junc_file.wstring());
         GMValue arg = GMValue::make_string(junc_utf8);
         auto ex = runtime_->call_builtin("file_exists", std::span(&arg, 1));
@@ -1744,10 +1900,10 @@ std::string QuickJsEngine::resolve_mod_asset_for_engine(const std::filesystem::p
     }
 
     // Strategy 2 (fallback for non-NTFS drives or runners that canonicalize reparse points):
-    // Stage a copy inside <game_save_id>\_gmml_cache\<rel_from_mods>, skipping copy when unchanged.
-    const std::filesystem::path cache_root = std::filesystem::path(sandbox_root) / L"_gmml_cache";
-    gms_cache_dir_ = cache_root.wstring();
-    const std::filesystem::path dst = cache_root / rel_from_mods;
+    // Stage a copy inside <game_save_id>\<cache_name>\<rel_from_root>, skipping copy when unchanged.
+    const std::filesystem::path cache_root = std::filesystem::path(sandbox_root) / cache_name;
+    bridge.cache_dir = cache_root.wstring();
+    const std::filesystem::path dst = cache_root / rel_from_root;
 
     bool need_copy = true;
     if (std::filesystem::exists(dst, ec)) {
@@ -1780,11 +1936,31 @@ JSValue QuickJsEngine::js_fs_asset_path(JSContext* ctx, JSValueConst, int argc, 
                                       ? self->active_mod_dir_
                                       : CoreApp::instance().mods_dir();
     std::filesystem::path src;
-    const bool ok = resolve_sandbox_path(base_dir, rel, src) && std::filesystem::exists(src);
+    std::error_code ec;
+    const bool ok = resolve_sandbox_path(base_dir, rel, src) && std::filesystem::exists(src, ec) && !ec;
     JS_FreeCString(ctx, rel);
     if (!ok) return JS_NULL;
 
-    const std::string resolved = self->resolve_mod_asset_for_engine(src);
+    const std::string resolved = self->resolve_asset_for_engine(
+        src, CoreApp::instance().mods_dir(), L"_gmml_mods", L"_gmml_cache_mods", self->mods_bridge_);
+    return JS_NewStringLen(ctx, resolved.c_str(), resolved.size());
+}
+
+JSValue QuickJsEngine::js_fs_data_asset_path(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = from_ctx(ctx);
+    if (!self || argc < 1) return JS_NULL;
+    const char* rel = JS_ToCString(ctx, argv[0]);
+    if (!rel) return JS_NULL;
+
+    std::filesystem::path src;
+    std::error_code ec;
+    const bool ok = resolve_sandbox_path(self->active_data_dir_, rel, src) &&
+                    std::filesystem::exists(src, ec) && !ec;
+    JS_FreeCString(ctx, rel);
+    if (!ok) return JS_NULL;
+
+    const std::string resolved = self->resolve_asset_for_engine(
+        src, CoreApp::instance().data_dir(), L"_gmml_data", L"_gmml_cache_data", self->data_bridge_);
     return JS_NewStringLen(ctx, resolved.c_str(), resolved.size());
 }
 

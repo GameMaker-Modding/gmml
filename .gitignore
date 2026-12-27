@@ -14,4 +14,4 @@ out/
 gmml_launcher.ini
 gmml_launcher.json
 imgui.ini
-mods/*/data/
+data/

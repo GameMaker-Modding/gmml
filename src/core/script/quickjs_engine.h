@@ -86,9 +86,22 @@ private:
     static JSValue js_fs_read_text(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
     static JSValue js_fs_write_text(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
     static JSValue js_fs_exists(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
+    static JSValue js_fs_is_dir(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
+    static JSValue js_fs_list_dir(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
     static JSValue js_fs_asset_path(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
+    static JSValue js_fs_data_asset_path(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
 
-    std::string resolve_mod_asset_for_engine(const std::filesystem::path& src_path);
+    struct SandboxBridge {
+        bool         junction_attempted = false;
+        std::wstring junction_dir;
+        std::wstring cache_dir;
+    };
+
+    std::string resolve_asset_for_engine(const std::filesystem::path& src_path,
+                                         const std::wstring& host_root_dir,
+                                         const wchar_t* junction_name,
+                                         const wchar_t* cache_name,
+                                         SandboxBridge& bridge);
     void cleanup_asset_bridge();
 
     IGMRuntime*                               runtime_ = nullptr;
@@ -102,9 +115,8 @@ private:
     std::unordered_map<std::string, std::wstring> mod_data_dirs_;
     std::unordered_map<uint64_t, CallbackRecord>  callbacks_;
 
-    bool                                      gms_junction_attempted_ = false;
-    std::wstring                              gms_junction_dir_;
-    std::wstring                              gms_cache_dir_;
+    SandboxBridge                             mods_bridge_;
+    SandboxBridge                             data_bridge_;
 };
 
 } // namespace gmml

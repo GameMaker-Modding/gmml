@@ -32,6 +32,7 @@ public:
     ModManager& mod_manager() { return mod_manager_; }
     const std::wstring& root_dir() const { return root_dir_; }
     const std::wstring& mods_dir() const { return mods_dir_; }
+    const std::wstring& data_dir() const { return data_dir_; }
 
     uint64_t frame_count() const { return frame_count_.load(); }
     void send_ipc(const nlohmann::json& msg);
@@ -72,6 +73,7 @@ private:
     void*                                          dll_module_ = nullptr;
     std::wstring                                   root_dir_;
     std::wstring                                   mods_dir_;
+    std::wstring                                   data_dir_;
     std::optional<std::unordered_set<std::string>> enabled_mods_filter_;
     std::unique_ptr<IGMRuntime>                    runtime_;
     FontAtlasManager            font_atlas_;

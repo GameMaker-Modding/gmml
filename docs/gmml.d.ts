@@ -1,6 +1,7 @@
 // TypeScript declarations for GMML JavaScript mods (QuickJS-NG ES Modules, GML snake_case style).
 // Mods run as native ES Modules: use relative `import` / `export` (`./foo.js`, `./sub/bar`, `./data.json`)
-// within the same mod folder; top-level bindings are scoped per module.
+// within the same mod folder, or `import("data:...")` to dynamically load user scripts/JSON from `<root>/data/<mod_id>/`;
+// top-level bindings are scoped per module.
 
 /**
  * Context passed to `gm.hook_event_pre` and `gm.hook_event_post` callbacks.
@@ -882,8 +883,9 @@ declare const gm: {
      *
      * Automatically falls back to Windows system CJK/symbol fonts for missing glyphs.
      *
-     * @param name Windows system font family name (e.g. `"Microsoft YaHei"`, `"SimSun"`, `"Consolas"`)
-     *             or a mod-relative `.ttf` / `.otf` / `.ttc` file path (e.g. `"assets/pixel.ttf"`).
+     * @param name Windows system font family name (e.g. `"Microsoft YaHei"`, `"SimSun"`, `"Consolas"`),
+     *             a mod-relative `.ttf` / `.otf` / `.ttc` file path (e.g. `"assets/pixel.ttf"`),
+     *             or a user-data font path prefixed with `"data:"` (e.g. `"data:fonts/custom.ttf"`).
      * @param size Font height in pixels (DPI-independent, clamped to `4..256`).
      * @param bold Optional bold flag (default `false`).
      * @param italic Optional italic flag (default `false`).
@@ -1087,44 +1089,67 @@ declare const gm: {
 };
 
 /**
- * Sandboxed per-mod file storage API rooted at `<mods>/<mod_id>/data/`.
+ * Sandboxed per-mod file storage and asset bridge API.
+ * Persistent user files are rooted at `<root>/data/<mod_id>/` (separate from read-only `<root>/mods/<mod_id>/`).
  * Path traversal (`..`) and absolute paths are rejected.
  */
 declare const fs: {
     /**
-     * Reads a UTF-8 text file relative to this mod's `data/` directory.
+     * Reads a UTF-8 text file relative to this mod's persistent data directory (`<root>/data/<mod_id>/`).
      *
-     * @param relative_path Relative path inside `data/` (e.g. `"stats.json"` or `"profiles/slot1.json"`).
+     * @param relative_path Relative path inside `data/<mod_id>/` (e.g. `"stats.json"` or `"configs/boss.json"`).
      * @returns File contents as a string, or `null` if the file does not exist or cannot be read.
      */
     read_text(relative_path: string): string | null;
 
     /**
-     * Writes UTF-8 text to a file relative to this mod's `data/` directory, creating parent subdirectories as needed.
+     * Writes UTF-8 text to a file relative to this mod's persistent data directory (`<root>/data/<mod_id>/`),
+     * creating parent subdirectories as needed.
      *
-     * @param relative_path Relative path inside `data/`.
+     * @param relative_path Relative path inside `data/<mod_id>/`.
      * @param content Text content to write (overwrites existing file).
      * @returns `true` if the file was written successfully.
      */
     write_text(relative_path: string, content: string): boolean;
 
     /**
-     * Checks whether a file exists inside this mod's `data/` directory.
+     * Checks whether a file or directory exists inside this mod's persistent data directory (`<root>/data/<mod_id>/`).
      *
-     * @param relative_path Relative path inside `data/`.
-     * @returns `true` if the file exists.
+     * @param relative_path Relative path inside `data/<mod_id>/`.
+     * @returns `true` if the path exists.
      */
     exists(relative_path: string): boolean;
 
     /**
-     * Resolves an asset file inside this mod's folder (`<mods>/<mod_id>/<relative_path>`) into a path
-     * that the attached GameMaker engine is guaranteed to allow reading (bypassing the GMS1/GMS2
+     * Checks whether a path inside this mod's persistent data directory (`<root>/data/<mod_id>/`) is a directory.
+     *
+     * @param relative_path Optional relative path inside `data/<mod_id>/`; omit or pass `""` to check the mod data root.
+     * @returns `true` if the path exists and is a directory.
+     */
+    is_dir(relative_path?: string): boolean;
+
+    /**
+     * Lists direct entry names (files and subdirectories, sorted lexicographically) inside a directory
+     * under this mod's persistent data directory (`<root>/data/<mod_id>/`).
+     *
+     * @param relative_path Optional relative directory path inside `data/<mod_id>/`; omit or pass `""` to list the mod data root.
+     * @returns Sorted array of child names, or an empty array if the directory does not exist.
+     * @example
+     * for (const entry of fs.list_dir("configs")) {
+     *     if (fs.is_dir(`configs/${entry}`)) { ... }
+     * }
+     */
+    list_dir(relative_path?: string): string[];
+
+    /**
+     * Resolves a bundled asset file inside this mod's read-only folder (`<root>/mods/<mod_id>/<relative_path>`)
+     * into a path that the attached GameMaker engine is guaranteed to allow reading (bypassing the GMS1/GMS2
      * filesystem sandbox cleanly via `game_save_id` without modifying the game's install folder).
      *
      * Use the returned path with `gml.sprite_add()`, `gml.sprite_replace()`, `gml.font_add()`,
      * `gml.audio_create_stream()`, `gml.background_add()`, `gml.buffer_load()`, etc.
      *
-     * @param relative_path Relative path inside the mod folder (e.g. `"assets/ghost.png"` or `"font.ttf"`).
+     * @param relative_path Relative path inside `mods/<mod_id>/` (e.g. `"assets/ghost.png"` or `"font.ttf"`).
      * @returns Engine-accessible file path, or `null` if the file does not exist or escapes the mod directory.
      * @example
      * const p = fs.asset_path("assets/ghost.png");
@@ -1133,4 +1158,16 @@ declare const fs: {
      * }
      */
     asset_path(relative_path: string): string | null;
+
+    /**
+     * Resolves a user-supplied asset file inside this mod's persistent data directory
+     * (`<root>/data/<mod_id>/<relative_path>`) into an engine-accessible path, bridging the GMS1/GMS2
+     * filesystem sandbox cleanly just like `fs.asset_path()`.
+     *
+     * Ideal for loading player-provided custom icons, sprites, fonts, or audio alongside user configs.
+     *
+     * @param relative_path Relative path inside `data/<mod_id>/` (e.g. `"configs/my_boss/icons/phase1.png"`).
+     * @returns Engine-accessible file path, or `null` if the file does not exist or escapes `data/<mod_id>/`.
+     */
+    data_asset_path(relative_path: string): string | null;
 };

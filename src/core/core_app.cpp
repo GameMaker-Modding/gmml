@@ -429,6 +429,13 @@ bool CoreApp::initialize(void* dll_module) {
         mods_dir_ = env_mods;
     }
 
+    // Separate user data directory (<root>/data, sibling of mods/) so mod upgrades never touch user data.
+    data_dir_ = (std::filesystem::path(mods_dir_).parent_path() / L"data").wstring();
+    wchar_t env_data[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"GMML_DATA_DIR", env_data, MAX_PATH) > 0) {
+        data_dir_ = env_data;
+    }
+
     // Check GMML_ENABLED_MODS per-game mod selection (UTF-8 JSON array of mod IDs passed by launcher).
     enabled_mods_filter_.reset();
     if (const DWORD needed = GetEnvironmentVariableW(L"GMML_ENABLED_MODS", nullptr, 0); needed > 0) {
@@ -487,6 +494,7 @@ bool CoreApp::initialize(void* dll_module) {
 
     log_info("Core", "GMML Core initializing in PID " + std::to_string(pid));
     log_info("Core", "Mods directory: " + wide_to_utf8(mods_dir_));
+    log_info("Core", "Data directory: " + wide_to_utf8(data_dir_));
 
     const GMRuntimeKind kind = detect_current_process_runtime();
     log_info("Core", std::string("Detected runtime: ") + gm_runtime_kind_name(kind));
@@ -567,7 +575,7 @@ void CoreApp::send_ipc(const nlohmann::json& msg) {
 void CoreApp::on_step_pre() {
     if (!mods_bootstrapped_.exchange(true)) {
         log_info("Core", "Game main loop entered; loading mods from " + wide_to_utf8(mods_dir_));
-        mod_manager_.initialize(mods_dir_, runtime_.get(), &hook_bus_, enabled_mods_filter_);
+        mod_manager_.initialize(mods_dir_, data_dir_, runtime_.get(), &hook_bus_, enabled_mods_filter_);
         mod_manager_.load_all();
         send_hello();
     }

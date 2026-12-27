@@ -15,9 +15,11 @@ ModManager::~ModManager() {
     unload_all();
 }
 
-void ModManager::initialize(const std::wstring& mods_dir, IGMRuntime* runtime, HookBus* hook_bus,
+void ModManager::initialize(const std::wstring& mods_dir, const std::wstring& data_dir,
+                            IGMRuntime* runtime, HookBus* hook_bus,
                             std::optional<std::unordered_set<std::string>> enabled_filter) {
     mods_dir_       = mods_dir;
+    data_dir_       = data_dir;
     runtime_        = runtime;
     hook_bus_       = hook_bus;
     enabled_filter_ = std::move(enabled_filter);
@@ -52,7 +54,7 @@ void ModManager::discover_mods() {
                                   ? (enabled_filter_->find(desc.id) != enabled_filter_->end())
                                   : true;
             desc.mod_dir    = entry.path().wstring();
-            desc.data_dir   = (entry.path() / L"data").wstring();
+            desc.data_dir   = (std::filesystem::path(data_dir_) / utf8_to_wide(desc.id)).wstring();
 
             mods_.push_back(std::move(desc));
         } catch (const std::exception& ex) {

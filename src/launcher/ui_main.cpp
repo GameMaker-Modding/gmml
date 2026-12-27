@@ -615,8 +615,14 @@ void UiMain::render_mods_tab() {
         ImGui::SetTooltip("Install or update a mod from a .gmmod / .zip package (you can also drag & drop .gmmod onto the window)");
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open Folder")) {
+    if (ImGui::Button("Open Mods")) {
         ShellExecuteW(owner_hwnd_, L"open", state_.mods_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open Data")) {
+        std::error_code ec;
+        std::filesystem::create_directories(state_.data_dir, ec);
+        ShellExecuteW(owner_hwnd_, L"open", state_.data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
     if (ImGui::Button("Refresh")) {
@@ -750,7 +756,7 @@ void UiMain::render_mods_tab() {
                 pack_default_name = utf8_to_wide(def);
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Export as .gmmod package (excludes data/)");
+                ImGui::SetTooltip("Export as .gmmod package");
             }
             ImGui::EndDisabled();
         }

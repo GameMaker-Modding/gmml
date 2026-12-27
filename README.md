@@ -29,11 +29,11 @@ Unlike traditional GameMaker mod workflows that unpack and patch `data.win` or g
 - **Cross-Engine Unicode Text Rendering**:
   - On-demand Unicode glyph atlas (`gm.font_add`, `gm.font_delete`, `gm.draw_set_font`, `gm.draw_text`, `gm.string_width`, `gm.string_height`) supporting CJK/non-ASCII text, Windows system fonts, and mod-bundled `.ttf`/`.otf` files consistently from GM8.0 through GMS2.
 - **Sandboxed Mod Storage & Asset Bridge**:
-  - Per-mod persistent storage (`fs.read_text` / `fs.write_text` under `mods/<id>/data/`).
-  - `fs.asset_path()` bridges mod assets into GMS1/GMS2 sandboxes so `gml.sprite_add()`, `gml.audio_create_stream()`, etc. work out of the box.
+  - Separate per-mod persistent storage (`fs.read_text`, `fs.write_text`, `fs.exists`, `fs.is_dir`, `fs.list_dir`) under `data/<mod_id>/`, isolated from read-only `mods/<mod_id>/` code and supporting `import("data:...")` for user-supplied JS/JSON configs.
+  - `fs.asset_path()` and `fs.data_asset_path()` bridge both bundled mod assets and user-provided `data/<mod_id>/` assets into GMS1/GMS2 sandboxes so `gml.sprite_add()`, `gml.audio_create_stream()`, etc. work out of the box.
 - **Dockable ImGui Launcher & Live Tools**:
   - Game library with executable/folder drag-and-drop, recursive folder scanning, native icons, search, and name/recently-played sorting.
-  - Per-game mod selection and `.gmmod` one-click packaging & installation (preserving mod `data/` across upgrades).
+  - Per-game mod selection and `.gmmod` one-click packaging & installation (clean upgrades without touching user `data/`).
   - Real-time Console, Live Room/Instance Variable Inspector (read & edit), and interactive JS REPL.
 
 ## Writing a Mod
@@ -95,7 +95,8 @@ src/
   core/         # Core DLL, HookBus, Unicode FontAtlas, GM8 & GMS backends, QuickJS engine
   injector_x86/ # 32-bit launch & injection helper
   launcher/     # ImGui dockable desktop launcher, .gmmod packager, live inspector
-mods/           # User & example mods (e.g. mods/example_hud)
+mods/           # Installed & example mods (read-only code & bundled assets, e.g. mods/example_hud)
+data/           # Per-mod persistent user data, configs, and custom assets (data/<mod_id>/)
 docs/           # TypeScript API definitions (docs/gmml.d.ts)
 third_party/    # Local dependencies (imgui, json, miniz, quickjs-ng, safetyhook, zydis)
 ```

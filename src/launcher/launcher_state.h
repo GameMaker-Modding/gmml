@@ -134,6 +134,7 @@ public:
     std::wstring bin_dir;
     std::wstring root_dir;
     std::wstring mods_dir;
+    std::wstring data_dir;
     std::wstring config_path;
 
     // Shared UI-visible state (guard with `mutex`)

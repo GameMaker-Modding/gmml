@@ -17,7 +17,8 @@ public:
     ModManager() = default;
     ~ModManager();
 
-    void initialize(const std::wstring& mods_dir, IGMRuntime* runtime, HookBus* hook_bus,
+    void initialize(const std::wstring& mods_dir, const std::wstring& data_dir,
+                    IGMRuntime* runtime, HookBus* hook_bus,
                     std::optional<std::unordered_set<std::string>> enabled_filter = std::nullopt);
     void discover_mods();
     void load_all();
@@ -30,6 +31,7 @@ public:
 
 private:
     std::wstring                                   mods_dir_;
+    std::wstring                                   data_dir_;
     IGMRuntime*                                    runtime_ = nullptr;
     HookBus*                                       hook_bus_ = nullptr;
     std::optional<std::unordered_set<std::string>> enabled_filter_;

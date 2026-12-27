@@ -376,7 +376,7 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
         return res;
     }
 
-    // Build final relative entry list (stripping wrapper prefix & skipping any accidental data/ files).
+    // Build final relative entry list (stripping any top-level wrapper folder).
     struct StagedEntry {
         mz_uint     zip_index = 0;
         std::string rel_path;
@@ -388,9 +388,6 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
     for (const auto& f : raw_files) {
         std::string rel = strip_prefix.empty() ? f.norm_path : f.norm_path.substr(strip_prefix.size());
         if (rel.empty()) continue;
-        if (equals_ascii_ci(first_path_component(rel), "data")) {
-            continue; // Never overwrite user's per-mod data/ directory
-        }
         if (equals_ascii_ci(rel, entry_norm)) {
             found_entry_file = true;
         }
@@ -459,7 +456,7 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
         }
     }
 
-    // Commit staged files into target_dir (preserving existing data/ directory on upgrade).
+    // Commit staged files into target_dir (atomic swap on upgrade; user data lives separately in data/<id>/).
     if (std::filesystem::exists(target_dir, ec) && !ec) {
         res.upgraded = true;
         // Read previous version for friendly logging (best-effort).
@@ -473,28 +470,24 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
             }
         }
 
-        // Remove all existing files/subfolders in target_dir except data/.
-        for (const auto& child : std::filesystem::directory_iterator(target_dir, ec)) {
-            if (ec) break;
-            const std::string cname = wide_to_utf8(child.path().filename().wstring());
-            if (equals_ascii_ci(cname, "data")) continue;
-            std::filesystem::remove_all(child.path(), ec);
-            if (ec) {
-                res.error = "Failed to replace existing mod file (is it locked?): " + cname;
-                return res;
-            }
+        TempDirGuard backup;
+        backup.dir = mods_root_canon / (L".gmml_old_" + utf8_to_wide(mod_id) + L"_" + std::to_wstring(GetTickCount64()));
+        std::filesystem::rename(target_dir, backup.dir, ec);
+        if (ec) {
+            res.error = "Failed to replace existing mod folder (is a file locked?): " + ec.message();
+            return res;
         }
+        backup.armed = true;
 
-        // Move staged files/subfolders into target_dir.
-        for (const auto& child : std::filesystem::directory_iterator(staging.dir, ec)) {
-            if (ec) break;
-            const auto dst = target_dir / child.path().filename();
-            std::filesystem::rename(child.path(), dst, ec);
-            if (ec) {
-                res.error = "Failed to move staged files into mod folder: " + ec.message();
-                return res;
-            }
+        std::filesystem::rename(staging.dir, target_dir, ec);
+        if (ec) {
+            std::error_code restore_ec;
+            std::filesystem::rename(backup.dir, target_dir, restore_ec);
+            if (!restore_ec) backup.armed = false;
+            res.error = "Failed to finalize mod upgrade: " + ec.message();
+            return res;
         }
+        staging.armed = false;
     } else {
         std::filesystem::rename(staging.dir, target_dir, ec);
         if (ec) {
@@ -587,8 +580,7 @@ ModPackResult pack_mod_directory(const std::wstring& mod_dir,
         const std::string_view first = first_path_component(rel_utf8);
 
         if (it->is_directory(eec) && !eec) {
-            if (equals_ascii_ci(first, "data") || equals_ascii_ci(first, ".git") ||
-                equals_ascii_ci(first, "__macosx")) {
+            if (equals_ascii_ci(first, ".git") || equals_ascii_ci(first, "__macosx")) {
                 it.disable_recursion_pending();
             }
             it.increment(ec);
@@ -596,7 +588,7 @@ ModPackResult pack_mod_directory(const std::wstring& mod_dir,
         }
 
         if (it->is_regular_file(eec) && !eec) {
-            if (equals_ascii_ci(first, "data") || is_junk_archive_entry(rel_utf8)) {
+            if (is_junk_archive_entry(rel_utf8)) {
                 it.increment(ec);
                 continue;
             }

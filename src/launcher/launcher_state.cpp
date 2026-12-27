@@ -99,6 +99,7 @@ void LauncherState::initialize() {
         std::error_code ec;
         std::filesystem::create_directories(mods_dir, ec);
     }
+    data_dir = (std::filesystem::path(mods_dir).parent_path() / L"data").wstring();
 
     bg_stop_.store(false);
     bg_thread_ = std::thread(&LauncherState::bg_worker_loop, this);
@@ -140,6 +141,7 @@ void LauncherState::load_config() {
             std::error_code ec;
             if (std::filesystem::exists(cand, ec)) {
                 mods_dir = cand;
+                data_dir = (std::filesystem::path(mods_dir).parent_path() / L"data").wstring();
             }
         }
         if (j.contains("sort_mode") && j["sort_mode"].is_string()) {
@@ -417,7 +419,7 @@ bool LauncherState::install_mod_archive(const std::wstring& archive_path) {
                                          : ("v" + res.previous_version + " -> v" + res.version);
         push_log("INFO", "Launcher",
                  "Updated mod: " + res.mod_name + " (" + res.mod_id + " " + ver_info +
-                 ", " + std::to_string(res.files_installed) + " files, preserved data/)");
+                 ", " + std::to_string(res.files_installed) + " files)");
     } else {
         push_log("INFO", "Launcher",
                  "Installed mod: " + res.mod_name + " (" + res.mod_id + " v" + res.version +
@@ -631,7 +633,7 @@ void LauncherState::launch_game(size_t index) {
     push_log("INFO", "Launcher",
              "Launching and injecting: " + wide_to_utf8(exe_path) +
              " (" + std::to_string(enabled_mods_vec.size()) + " mod(s) enabled)");
-    auto res = launch_and_inject_game(exe_path, bin_dir, mods_dir, enabled_mods_vec, extra_args);
+    auto res = launch_and_inject_game(exe_path, bin_dir, mods_dir, data_dir, enabled_mods_vec, extra_args);
     if (!res.ok) {
         push_log("ERROR", "Launcher", "Launch failed: " + res.error);
         return;
