@@ -14,7 +14,7 @@ namespace gmml {
 
 // On-demand Unicode glyph atlas renderer backed by Windows GDI rasterization and native
 // GameMaker sprites (`sprite_add` / `sprite_replace` / `draw_sprite_part_ext`).
-// Works uniformly across GM8.0, GM8.1/8.2, GMS1 (VM/YYC), and GMS2 (VM/YYC) in both
+// Works uniformly across GM8.0, GM8.1, GMS1 (VM/YYC), and GMS2 (VM/YYC) in both
 // world-space (`hook_draw_world`) and GUI-space (`hook_draw_gui`) draw hooks.
 class FontAtlasManager {
 public:

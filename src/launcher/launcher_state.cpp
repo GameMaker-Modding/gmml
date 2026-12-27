@@ -60,7 +60,7 @@ PeArch arch_from_config(const std::string& s) {
 const char* runtime_to_config(GMRuntimeKind kind) {
     switch (kind) {
         case GMRuntimeKind::GM80:     return "GM80";
-        case GMRuntimeKind::GM81_82:  return "GM81_82";
+        case GMRuntimeKind::GM81:     return "GM81";
         case GMRuntimeKind::GMS1_VM:  return "GMS1_VM";
         case GMRuntimeKind::GMS1_YYC: return "GMS1_YYC";
         case GMRuntimeKind::GMS1_SFX: return "GMS1_SFX";
@@ -72,7 +72,7 @@ const char* runtime_to_config(GMRuntimeKind kind) {
 
 GMRuntimeKind runtime_from_config(const std::string& s) {
     if (s == "GM80")     return GMRuntimeKind::GM80;
-    if (s == "GM81_82")  return GMRuntimeKind::GM81_82;
+    if (s == "GM81")     return GMRuntimeKind::GM81;
     if (s == "GMS1_VM")  return GMRuntimeKind::GMS1_VM;
     if (s == "GMS1_YYC") return GMRuntimeKind::GMS1_YYC;
     if (s == "GMS1_SFX") return GMRuntimeKind::GMS1_SFX;
@@ -178,7 +178,7 @@ void LauncherState::load_config() {
                     }
                 }
 
-                if (prof.arch == PeArch::Unknown) {
+                if (prof.arch == PeArch::Unknown || prof.detected_kind == GMRuntimeKind::Unknown) {
                     need_backfill.push_back(prof.exe_path);
                 }
                 games.push_back(std::move(prof));

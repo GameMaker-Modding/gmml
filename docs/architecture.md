@@ -5,7 +5,7 @@
 GMML is a runtime memory-hooking and JavaScript (`quickjs-ng`) mod loader for GameMaker games on Windows. Instead of patching `data.win` or game executables on disk, GMML injects a native core DLL into the game process at startup, discovers the GameMaker runtime interface dynamically in memory, and exposes a unified scripting API across:
 
 - **GM 8.0** (x86, Delphi 7 `AnsiString`, D3D8)
-- **GM 8.1 / GM 8.2** (x86, Delphi 2010 `UnicodeString`, D3D8)
+- **GM 8.1** (x86, Delphi 2010 `UnicodeString`, D3D8)
 - **GMS 1.4** (x86, MSVC C++, D3D9 — VM & YYC)
 - **GMS 2 / GameMaker 2022+** (x86 & x64, MSVC C++, D3D11 — VM & YYC)
 
@@ -77,7 +77,7 @@ gmml/
 ├── src/
 │   ├── common/                   # Shared types, PE utilities, logging, Named Pipe IPC
 │   ├── core/                     # Builds gmml_core_x86.dll & gmml_core_x64.dll
-│   │   ├── backend_gm8/          # GM 8.0 / 8.1 / 8.2 Delphi runtime backend
+│   │   ├── backend_gm8/          # GM 8.0 / 8.1 Delphi runtime backend
 │   │   ├── backend_gms/          # GMS 1.4 / GMS 2 VM & YYC runtime backend
 │   │   └── script/               # QuickJS-NG engine & mod manager
 │   ├── injector_x86/             # Builds gmml_inject_x86.exe for WOW64 injection
@@ -104,7 +104,7 @@ Outputs are placed in `build/bin/`:
 
 - **Phase 1 (Minimal Common Closed Loop)**:
   - Dual-arch launcher + suspended injection + Named Pipe IPC.
-  - GM8 (8.0/8.1/8.2) & GMS1/GMS2 (VM/YYC, x86/x64) runtime detection, `Function_Add` capture, `DoAStep` & `Draw_Room` hooks, global/instance/array variable access.
+  - GM8 (8.0/8.1) & GMS1/GMS2 (VM/YYC, x86/x64) runtime detection, `Function_Add` capture, `DoAStep` & `Draw_Room` hooks, global/instance/array variable access.
   - QuickJS-NG engine (`gm`, `gml`, `fs`, `console` in GML `snake_case` style), hot reload, live Inspector in Launcher, `example_hud` sample mod.
 - **Phase 2 (Multiplayer & Boss HUD Foundations)**:
   - `onRoomStart` / `onRoomEnd`, `onEvent` / `onScript` (including YYC `InitLLVM`/`pGMLFuncs` dynamic inline hooks).

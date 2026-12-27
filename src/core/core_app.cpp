@@ -492,7 +492,7 @@ bool CoreApp::initialize(void* dll_module) {
     log_info("Core", std::string("Detected runtime: ") + gm_runtime_kind_name(kind));
 
 #ifndef _WIN64
-    if (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81_82) {
+    if (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81) {
         runtime_ = std::make_unique<Gm8Runtime>(kind);
     } else
 #endif

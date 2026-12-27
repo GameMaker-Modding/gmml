@@ -1,10 +1,11 @@
 /// <reference path="../../docs/gmml.d.ts" />
 
 // Example GMML mod (GML snake_case style) verifying the Phase 1 closed loop across
-// GM8.0, GM8.1, GM8.2, GMS1 (VM & YYC), and GMS2 (x86 YYC & x64 VM).
+// GM8.0, GM8.1, GMS1 (VM & YYC), and GMS2 (x86 YYC & x64 VM).
 
-const rt = gm.runtime_info();
-const stats_file = rt.exe.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".json";
+const rt_kind = gm.runtime_kind();
+const rt_arch = gm.runtime_arch();
+const stats_file = gm.exe_name().replace(/[^a-zA-Z0-9_.-]/g, "_") + ".json";
 const hud_font = gm.font_add("Microsoft YaHei UI", 14);
 
 let stats = { deaths: 0, room_changes: 0 };
@@ -89,7 +90,7 @@ gm.hook_draw_gui(() => {
     const c_text = gml.make_color_rgb(240, 244, 255);
 
     const fps = gm.variable_builtin_get("fps") || 0;
-    const line1 = `GMML [${rt.kind} ${rt.arch}] | Room: ${current_room_name} | FPS: ${Math.round(fps)}`;
+    const line1 = `GMML [${rt_kind} ${rt_arch}] | Room: ${current_room_name} | FPS: ${Math.round(fps)}`;
     let line2 = `Deaths: ${stats.deaths} | Instances: ${gm.instance_list(all).length}`;
     if (last_player_pos) {
         line2 += ` | Player: (${last_player_pos.x}, ${last_player_pos.y})`;
@@ -118,4 +119,4 @@ gm.hook_draw_gui(() => {
     gm.draw_text(16, 12 + line_h + 2, line2);
 });
 
-console.log(`example_hud initialized on ${rt.kind} (${rt.arch}), builtins=${rt.builtin_count}, yyc=${rt.yyc_func_count}`);
+console.log(`example_hud initialized on ${rt_kind} (${rt_arch}), builtins=${gm.builtin_count()}, yyc=${gm.yyc_function_count()}`);

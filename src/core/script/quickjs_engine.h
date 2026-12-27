@@ -52,7 +52,7 @@ private:
 
     // JS native callbacks
     static JSValue js_console_log(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic);
-    static JSValue js_gm_runtime(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
+    static JSValue js_gm_runtime_prop(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic);
     static JSValue js_gm_frame(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
     static JSValue js_gm_call(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
     static JSValue js_gm_has_builtin(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);

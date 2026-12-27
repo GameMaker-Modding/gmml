@@ -17,7 +17,7 @@ struct BuiltinRegSite {
 };
 
 // Locate a GM8 `Function_Add('name', routine, argc, reg)` call site.
-// Delphi pattern verified across GM8.0, GM8.1, and GM8.2:
+// Delphi pattern verified across GM8.0 and GM8.1:
 //   6A 00                  push 0
 //   BA <routine>           mov edx, routine
 //   B9 <argc>  (or 33 C9)  mov ecx, argc / xor ecx, ecx
@@ -94,7 +94,7 @@ void resolve_variable_functions(const MemScanner& scanner, Gm8ResolvedAddresses&
 
     auto calls = collect_direct_calls(scanner, out.f_variable_local_get, 96);
     if (out.unicode_strings) {
-        // GM8.1 / GM8.2 F_VariableLocalGet calls:
+        // GM8.1 F_VariableLocalGet calls:
         //   [0] @UStrAsg
         //   [1] Code_Variable_Find
         //   [2] Variable_GetValue_Direct
@@ -132,7 +132,7 @@ void resolve_variable_functions(const MemScanner& scanner, Gm8ResolvedAddresses&
     }
 
     // Resolve Variable_SetValue_Direct from F_VariableLocalSet:
-    //   GM8.1/8.2 calls: [0] @UStrAsg, [1] Code_Variable_Find, [2] Variable_SetValue_Direct, [3] @UStrClr
+    //   GM8.1 calls: [0] @UStrAsg, [1] Code_Variable_Find, [2] Variable_SetValue_Direct, [3] @UStrClr
     //   GM8.0     calls: [0] Code_Variable_Find, [1] Variable_SetValue_Direct
     if (out.f_variable_local_set) {
         auto set_calls = collect_direct_calls(scanner, out.f_variable_local_set, 96);
@@ -255,7 +255,7 @@ void resolve_draw_and_step(const MemScanner& scanner, Gm8ResolvedAddresses& out)
                 auto target = MemScanner::decode_rel32_branch(sec.va + i);
                 if (target && *target == out.draw_room) {
                     const uintptr_t call_site = sec.va + i;
-                    // Walk backward to the exact Delphi DoAStep prologue verified across GM8.0/8.1/8.2:
+                    // Walk backward to the exact Delphi DoAStep prologue verified across GM8.0/8.1:
                     //   53 56 57 55 51              push ebx; push esi; push edi; push ebp; push ecx
                     //   E8 ?? ?? ?? ??              call Help_IsVisible
                     //   84 C0                       test al, al

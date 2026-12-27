@@ -194,12 +194,12 @@ const char* pe_arch_name(PeArch arch) {
 const char* gm_runtime_kind_name(GMRuntimeKind kind) {
     switch (kind) {
         case GMRuntimeKind::GM80:     return "GM8.0";
-        case GMRuntimeKind::GM81_82:  return "GM8.1/8.2";
-        case GMRuntimeKind::GMS1_VM:  return "GMS1 (VM)";
-        case GMRuntimeKind::GMS1_YYC: return "GMS1 (YYC)";
-        case GMRuntimeKind::GMS1_SFX: return "GMS1 (Single EXE)";
-        case GMRuntimeKind::GMS2_VM:  return "GMS2 (VM)";
-        case GMRuntimeKind::GMS2_YYC: return "GMS2 (YYC)";
+        case GMRuntimeKind::GM81:     return "GM8.1";
+        case GMRuntimeKind::GMS1_VM:  return "GMS1 VM";
+        case GMRuntimeKind::GMS1_YYC: return "GMS1 YYC";
+        case GMRuntimeKind::GMS1_SFX: return "GMS1 SFX";
+        case GMRuntimeKind::GMS2_VM:  return "GMS2 VM";
+        case GMRuntimeKind::GMS2_YYC: return "GMS2 YYC";
         default:                      return "Unknown";
     }
 }
@@ -348,7 +348,7 @@ PeFileInspection inspect_pe_file(const std::wstring& exe_path) {
 
     if (res.has_d3d8 && res.arch == PeArch::X86) {
         if (has_gm_wide) {
-            res.detected_kind = GMRuntimeKind::GM81_82;
+            res.detected_kind = GMRuntimeKind::GM81;
         } else if (has_gm_ascii) {
             res.detected_kind = GMRuntimeKind::GM80;
         }
@@ -409,7 +409,7 @@ GMRuntimeKind detect_current_process_runtime() {
     if (has_imported_dll(exe, "d3d8.dll")) {
         const std::wstring probe_w = std::wstring(L"show_debug_") + L"message";
         if (module_contains_bytes(exe, probe_w.data(), probe_w.size() * sizeof(wchar_t))) {
-            return GMRuntimeKind::GM81_82;
+            return GMRuntimeKind::GM81;
         }
         return GMRuntimeKind::GM80;
     }

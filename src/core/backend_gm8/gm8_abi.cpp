@@ -16,7 +16,7 @@ struct Delphi7AnsiHeader {
     int32_t length;
 };
 
-// Delphi 2009/2010 (GM 8.1 / 8.2) unified 12-byte string header used by BOTH
+// Delphi 2009/2010 (GM 8.1) unified 12-byte string header used by BOTH
 // AnsiString (elem_size = 1) and UnicodeString (elem_size = 2).
 struct Delphi2010StrHeader {
     uint16_t code_page; // 1200 (UTF-16LE), 65001 (UTF-8), or ANSI CP
@@ -89,7 +89,7 @@ Gm8RValue Gm8CallArena::to_rvalue(const GMValue& v) {
         if (v.str_val.empty()) {
             out.str = nullptr;
         } else if (unicode_) {
-            // In GM 8.1 / 8.2 (Delphi 2010), RValue.str is a UTF-8/ANSI AnsiString (elem_size = 1).
+            // In GM 8.1 (Delphi 2010), RValue.str is a UTF-8/ANSI AnsiString (elem_size = 1).
             const size_t char_bytes = v.str_val.size() + 1;
             std::vector<uint8_t> buf(sizeof(Delphi2010StrHeader) + char_bytes, 0);
             auto* hdr = reinterpret_cast<Delphi2010StrHeader*>(buf.data());
@@ -121,7 +121,7 @@ std::string gm8_read_delphi_string(const void* delphi_str, bool unicode_strings)
             return wide_to_utf8(std::wstring_view(reinterpret_cast<const wchar_t*>(delphi_str),
                                                   static_cast<size_t>(hdr->length)));
         }
-        // elem_size == 1 (Delphi 2010 AnsiString, used by GM 8.1/8.2 RValue.str)
+        // elem_size == 1 (Delphi 2010 AnsiString, used by GM 8.1 RValue.str)
         UINT cp = (hdr->code_page == 65001) ? CP_UTF8 : (hdr->code_page ? hdr->code_page : CP_ACP);
         return ansi_to_utf8(reinterpret_cast<const char*>(delphi_str), hdr->length, cp);
     } else {

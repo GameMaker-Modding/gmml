@@ -3,22 +3,6 @@
 // within the same mod folder; top-level bindings are scoped per module.
 
 /**
- * Metadata describing the currently attached GameMaker process and backend.
- */
-interface GMRuntimeInfo {
-    /** Detected engine family (e.g. `"GM8.0"`, `"GM8.1/8.2"`, `"GMS1 VM"`, `"GMS1 YYC"`, `"GMS2 VM"`, `"GMS2 YYC"`). */
-    kind: string;
-    /** Process architecture (`"x86"` or `"x64"`). */
-    arch: string;
-    /** Executable file name of the target game (e.g. `"Game.exe"`). */
-    exe: string;
-    /** Number of discovered built-in GML functions callable through `gml.*` / `gm.call()`. */
-    builtin_count: number;
-    /** Number of discovered compiled YYC function symbols (`0` on VM / GM8 games). */
-    yyc_func_count: number;
-}
-
-/**
  * Context passed to `gm.hook_event_pre` and `gm.hook_event_post` callbacks.
  */
 interface GMEventContext {
@@ -683,9 +667,30 @@ declare const gml: Record<string, (...args: any[]) => any>;
  */
 declare const gm: {
     /**
-     * Returns metadata about the attached GameMaker engine, architecture, and discovered symbols.
+     * Returns the detected GameMaker engine family
+     * (e.g. `"GM8.0"`, `"GM8.1"`, `"GMS1 VM"`, `"GMS1 YYC"`, `"GMS2 VM"`, `"GMS2 YYC"`).
      */
-    runtime_info(): GMRuntimeInfo;
+    runtime_kind(): string;
+
+    /**
+     * Returns the attached game process architecture (`"x86"` or `"x64"`).
+     */
+    runtime_arch(): string;
+
+    /**
+     * Returns the executable file name of the attached game (e.g. `"Game.exe"`).
+     */
+    exe_name(): string;
+
+    /**
+     * Returns the number of discovered built-in GML functions callable through `gml.*` / `gm.call()`.
+     */
+    builtin_count(): number;
+
+    /**
+     * Returns the number of discovered compiled YYC function symbols (`0` on GM8 and VM games).
+     */
+    yyc_function_count(): number;
 
     /**
      * Returns the number of game steps (`DoAStep` iterations) executed since GMML attached.
@@ -873,7 +878,7 @@ declare const gm: {
 
     /**
      * Creates a GMML dynamic Unicode font backed by an on-demand glyph atlas that works across
-     * GM8.0, GM8.1/8.2, GMS1, and GMS2 without pre-baking huge codepoint ranges.
+     * GM8.0, GM8.1, GMS1, and GMS2 without pre-baking huge codepoint ranges.
      *
      * Automatically falls back to Windows system CJK/symbol fonts for missing glyphs.
      *
@@ -923,7 +928,7 @@ declare const gm: {
 
     /**
      * Draws arbitrary UTF-8 / Unicode text (CJK, Japanese, Korean, Latin, symbols, `\n` multiline)
-     * across GM8.0, GM8.1/8.2, GMS1, and GMS2 in both `hook_draw_world` and `hook_draw_gui`.
+     * across GM8.0, GM8.1, GMS1, and GMS2 in both `hook_draw_world` and `hook_draw_gui`.
      *
      * Uses the active `gm.draw_set_font()` (or built-in default font when `-1`) and automatically inherits
      * the game's current `gml.draw_set_color()`, `gml.draw_set_alpha()`, `gml.draw_set_halign()`, and

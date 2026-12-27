@@ -10,7 +10,7 @@ Unlike traditional GameMaker mod workflows that unpack and patch `data.win` or g
 
 ## Supported Runtimes
 
-- **GameMaker 8.0 / 8.1 / 8.2** (x86)
+- **GameMaker 8.0 / 8.1** (x86)
 - **GameMaker: Studio 1.x** (x86 VM, YYC, and single-file self-extracting builds)
 - **GameMaker Studio 2 / GameMaker (2022–2026+)** (x86 & x64, VM & YYC)
 

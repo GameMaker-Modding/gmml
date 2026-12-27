@@ -826,7 +826,11 @@ void QuickJsEngine::install_globals() {
 
     // gm (GML snake_case style)
     JSValue gm_obj = JS_NewObject(js_ctx_);
-    JS_SetPropertyStr(js_ctx_, gm_obj, "runtime_info",               JS_NewCFunction(js_ctx_, js_gm_runtime, "runtime_info", 0));
+    JS_SetPropertyStr(js_ctx_, gm_obj, "runtime_kind",               JS_NewCFunctionMagic(js_ctx_, js_gm_runtime_prop, "runtime_kind",       0, JS_CFUNC_generic_magic, 0));
+    JS_SetPropertyStr(js_ctx_, gm_obj, "runtime_arch",               JS_NewCFunctionMagic(js_ctx_, js_gm_runtime_prop, "runtime_arch",       0, JS_CFUNC_generic_magic, 1));
+    JS_SetPropertyStr(js_ctx_, gm_obj, "exe_name",                   JS_NewCFunctionMagic(js_ctx_, js_gm_runtime_prop, "exe_name",           0, JS_CFUNC_generic_magic, 2));
+    JS_SetPropertyStr(js_ctx_, gm_obj, "builtin_count",              JS_NewCFunctionMagic(js_ctx_, js_gm_runtime_prop, "builtin_count",      0, JS_CFUNC_generic_magic, 3));
+    JS_SetPropertyStr(js_ctx_, gm_obj, "yyc_function_count",         JS_NewCFunctionMagic(js_ctx_, js_gm_runtime_prop, "yyc_function_count", 0, JS_CFUNC_generic_magic, 4));
     JS_SetPropertyStr(js_ctx_, gm_obj, "frame_count",                JS_NewCFunction(js_ctx_, js_gm_frame, "frame_count", 0));
     JS_SetPropertyStr(js_ctx_, gm_obj, "call",                       JS_NewCFunction(js_ctx_, js_gm_call, "call", 1));
     JS_SetPropertyStr(js_ctx_, gm_obj, "builtin_exists",             JS_NewCFunction(js_ctx_, js_gm_has_builtin, "builtin_exists", 1));
@@ -921,17 +925,20 @@ JSValue QuickJsEngine::js_console_log(JSContext* ctx, JSValueConst, int argc, JS
     return JS_UNDEFINED;
 }
 
-JSValue QuickJsEngine::js_gm_runtime(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+JSValue QuickJsEngine::js_gm_runtime_prop(JSContext* ctx, JSValueConst, int, JSValueConst*, int magic) {
     auto* self = from_ctx(ctx);
-    if (!self || !self->runtime_) return JS_UNDEFINED;
+    if (!self || !self->runtime_) {
+        return (magic == 3 || magic == 4) ? JS_NewInt64(ctx, 0) : JS_NewString(ctx, "");
+    }
     auto info = self->runtime_->get_info();
-    JSValue obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "kind", JS_NewString(ctx, gm_runtime_kind_name(info.kind)));
-    JS_SetPropertyStr(ctx, obj, "arch", JS_NewString(ctx, pe_arch_name(info.arch)));
-    JS_SetPropertyStr(ctx, obj, "exe", JS_NewString(ctx, info.exe_name.c_str()));
-    JS_SetPropertyStr(ctx, obj, "builtin_count", JS_NewInt64(ctx, static_cast<int64_t>(info.builtin_count)));
-    JS_SetPropertyStr(ctx, obj, "yyc_func_count", JS_NewInt64(ctx, static_cast<int64_t>(info.yyc_func_count)));
-    return obj;
+    switch (magic) {
+        case 0: return JS_NewString(ctx, gm_runtime_kind_name(info.kind));
+        case 1: return JS_NewString(ctx, pe_arch_name(info.arch));
+        case 2: return JS_NewString(ctx, info.exe_name.c_str());
+        case 3: return JS_NewInt64(ctx, static_cast<int64_t>(info.builtin_count));
+        case 4: return JS_NewInt64(ctx, static_cast<int64_t>(info.yyc_func_count));
+        default: return JS_UNDEFINED;
+    }
 }
 
 JSValue QuickJsEngine::js_gm_frame(JSContext* ctx, JSValueConst, int, JSValueConst*) {
@@ -1692,7 +1699,7 @@ std::string QuickJsEngine::resolve_mod_asset_for_engine(const std::filesystem::p
 
     const auto kind = runtime_->get_info().kind;
     // GM8 has no filesystem sandbox: pass the real absolute path directly.
-    if (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81_82) {
+    if (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81) {
         return wide_to_utf8(src_path.wstring());
     }
 

@@ -90,7 +90,7 @@ const std::array<void*, 64> kGm8BuiltinDetours = {
 Gm8Runtime* Gm8Runtime::s_instance_ = nullptr;
 
 Gm8Runtime::Gm8Runtime(GMRuntimeKind kind)
-    : kind_(kind), unicode_strings_(kind == GMRuntimeKind::GM81_82) {
+    : kind_(kind), unicode_strings_(kind == GMRuntimeKind::GM81) {
     wchar_t path[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     exe_name_ = wide_to_utf8(std::filesystem::path(path).filename().wstring());

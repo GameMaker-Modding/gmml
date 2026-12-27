@@ -13,11 +13,11 @@ namespace gmml {
 inline constexpr int32_t kGm8ValueReal   = 0;
 inline constexpr int32_t kGm8ValueString = 1;
 
-// Exact 24-byte GM 8.0 / 8.1 / 8.2 Delphi RValue record:
+// Exact 24-byte GM 8.0 / 8.1 Delphi RValue record:
 //   +0x00: kind (int32)
 //   +0x04: padding (int32)
 //   +0x08: val  (double / Real)
-//   +0x10: str  (Delphi AnsiString* on GM8.0, UnicodeString* on GM8.1/8.2)
+//   +0x10: str  (Delphi AnsiString* on GM8.0, UnicodeString* on GM8.1)
 //   +0x14: padding (int32)
 #pragma pack(push, 8)
 struct Gm8RValue {

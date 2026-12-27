@@ -15,7 +15,7 @@ enum class PeArch : uint8_t {
 enum class GMRuntimeKind : uint8_t {
     Unknown = 0,
     GM80,
-    GM81_82,
+    GM81,
     GMS1_VM,
     GMS1_YYC,
     GMS1_SFX,

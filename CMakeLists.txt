@@ -167,7 +167,7 @@ set(GMML_CORE_SOURCES
     src/core/script/quickjs_engine.h
 )
 
-# GM8 backend is x86-only (GM 8.0 / 8.1 / 8.2 are strictly 32-bit Delphi binaries)
+# GM8 backend is x86-only (GM 8.0 / 8.1 are strictly 32-bit Delphi binaries)
 if(NOT GMML_IS_X64)
     list(APPEND GMML_CORE_SOURCES
         src/core/backend_gm8/gm8_abi.cpp

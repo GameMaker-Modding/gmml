@@ -540,7 +540,7 @@ bool FontAtlasManager::ensure_cache_dir() {
     std::filesystem::path root;
 
     const auto kind = runtime_ ? runtime_->get_info().kind : GMRuntimeKind::Unknown;
-    const bool is_gm8 = (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81_82);
+    const bool is_gm8 = (kind == GMRuntimeKind::GM80 || kind == GMRuntimeKind::GM81);
 
     if (!is_gm8 && runtime_) {
         // GMS1 / GMS2 enforce a filesystem sandbox allowing `game_save_id` / `temp_directory`.
