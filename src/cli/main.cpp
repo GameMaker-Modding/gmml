@@ -59,11 +59,13 @@ void print_usage() {
         "                           --name <name>       Display name (default: <id>)\n"
         "                           --author <author>   Author name\n"
         "  deploy [path]          Copy mod/ cleanly into <gmml>/mods/<id>/\n"
-        "                           --presets           Also copy presets/* into data/<id>/configs/ (no overwrite)\n"
+        "                           --presets           Also copy presets/* into data/<id>/ (no overwrite)\n"
         "                           --force-presets     Overwrite existing files when copying presets\n"
         "  pack [path]            Package mod/ into a .gmmod archive\n"
         "                           -o, --out <file>    Output archive path (default: <repo>/dist/<id>-<ver>.gmmod)\n"
         "  install <file|id>      Install or upgrade a local .gmmod/.zip OR a Marketplace mod by ID\n"
+        "  remove <id>            Remove an installed mod from <gmml>/mods/\n"
+        "                           --purge-data        Also delete user data in data/<id>/\n"
         "  search [keyword]       Search available mods in the GMML Marketplace registry\n"
         "  update [id]            Update installed mods from the GMML Marketplace registry\n"
         "  update-types [path]    Sync embedded gmml.d.ts into <repo>/types/gmml.d.ts\n"
@@ -470,8 +472,8 @@ int cmd_deploy(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
             std::printf("No presets/ folder found at %s (skipped)\n",
                         gmml::wide_to_utf8(proj.presets_dir.wstring()).c_str());
         } else {
-            const fs::path dst_configs = fs::path(cfg.data_dir) / gmml::utf8_to_wide(res.mod_id) / L"configs";
-            fs::create_directories(dst_configs, ec);
+            const fs::path dst_data = fs::path(cfg.data_dir) / gmml::utf8_to_wide(res.mod_id);
+            fs::create_directories(dst_data, ec);
             size_t copied_p = 0;
             size_t skipped_p = 0;
             for (const auto& entry : fs::recursive_directory_iterator(
@@ -480,7 +482,7 @@ int cmd_deploy(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
                 if (!entry.is_regular_file(ec) || ec) continue;
                 const auto rel = fs::relative(entry.path(), proj.presets_dir, ec);
                 if (ec || rel.empty()) continue;
-                const fs::path out_file = dst_configs / rel;
+                const fs::path out_file = dst_data / rel;
                 if (!force_presets && fs::exists(out_file, ec)) {
                     ++skipped_p;
                     continue;
@@ -490,7 +492,7 @@ int cmd_deploy(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
                 if (!ec) ++copied_p;
             }
             std::printf("Presets: %zu copied, %zu preserved -> %s\n",
-                        copied_p, skipped_p, gmml::wide_to_utf8(dst_configs.wstring()).c_str());
+                        copied_p, skipped_p, gmml::wide_to_utf8(dst_data.wstring()).c_str());
         }
     }
 
@@ -651,11 +653,12 @@ int cmd_update_types(const std::vector<std::wstring>& args) {
 }
 
 struct ModSummary {
-    std::string id;
-    std::string name;
-    std::string version;
-    bool        has_data = false;
-    std::string error;
+    std::string  id;
+    std::string  name;
+    std::string  version;
+    std::wstring mod_dir;
+    bool         has_data = false;
+    std::string  error;
 };
 
 std::vector<ModSummary> scan_installed_mods(const GlobalConfig& cfg) {
@@ -670,7 +673,8 @@ std::vector<ModSummary> scan_installed_mods(const GlobalConfig& cfg) {
         if (!folder.empty() && folder[0] == '.') continue;
 
         ModSummary m;
-        m.id = folder;
+        m.id      = folder;
+        m.mod_dir = entry.path().wstring();
         const fs::path mp = entry.path() / L"manifest.json";
         if (!fs::is_regular_file(mp, ec)) {
             m.error = "missing manifest.json";
@@ -938,6 +942,59 @@ int cmd_update(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
     return 0;
 }
 
+int cmd_remove(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
+    std::string target_id;
+    bool purge_data = false;
+
+    for (const auto& a : args) {
+        if (a == L"--purge-data") {
+            purge_data = true;
+        } else if (!a.empty() && a[0] == L'-') {
+            std::fprintf(stderr, "Error: unknown option '%s' for 'remove'\n", gmml::wide_to_utf8(a).c_str());
+            return 1;
+        } else if (target_id.empty()) {
+            target_id = gmml::wide_to_utf8(a);
+        } else {
+            std::fprintf(stderr, "Usage: gmml remove <mod_id> [--purge-data]\n");
+            return 1;
+        }
+    }
+
+    if (target_id.empty()) {
+        std::fprintf(stderr, "Usage: gmml remove <mod_id> [--purge-data]\n");
+        return 1;
+    }
+
+    const auto mods = scan_installed_mods(cfg);
+    const ModSummary* found = nullptr;
+    for (const auto& m : mods) {
+        if (m.id == target_id || gmml::wide_to_utf8(fs::path(m.mod_dir).filename().wstring()) == target_id) {
+            found = &m;
+            break;
+        }
+    }
+    if (!found) {
+        std::fprintf(stderr, "Error: mod '%s' is not installed in %s\n",
+                     target_id.c_str(), gmml::wide_to_utf8(cfg.mods_dir).c_str());
+        return 1;
+    }
+
+    auto res = gmml::remove_installed_mod(found->mod_dir, cfg.mods_dir, cfg.data_dir, found->id, purge_data);
+    if (!res.ok) {
+        std::fprintf(stderr, "Error: %s\n", res.error.c_str());
+        return 1;
+    }
+
+    std::printf("Removed %s (%s)\n", found->id.c_str(), gmml::wide_to_utf8(found->mod_dir).c_str());
+    if (res.data_removed) {
+        std::printf("Deleted user data: %s\n",
+                    gmml::wide_to_utf8((fs::path(cfg.data_dir) / gmml::utf8_to_wide(found->id)).wstring()).c_str());
+    } else if (found->has_data) {
+        std::printf("Preserved user data in data/%s/ (pass --purge-data to delete it)\n", found->id.c_str());
+    }
+    return 0;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -1005,6 +1062,7 @@ int wmain(int argc, wchar_t** argv) {
     if (command == L"deploy")       return cmd_deploy(cfg, cmd_args);
     if (command == L"pack")         return cmd_pack(cmd_args);
     if (command == L"install")      return cmd_install(cfg, cmd_args);
+    if (command == L"remove")       return cmd_remove(cfg, cmd_args);
     if (command == L"search")       return cmd_search(cfg, cmd_args);
     if (command == L"update")       return cmd_update(cfg, cmd_args);
     if (command == L"update-types") return cmd_update_types(cmd_args);

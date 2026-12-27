@@ -110,7 +110,7 @@ public:
     void handle_dropped_paths(const std::vector<std::wstring>& paths);
     void refresh_local_mods();
     bool install_mod_archive(const std::wstring& archive_path);
-    bool pack_mod(const std::wstring& mod_dir, const std::wstring& output_path);
+    bool remove_local_mod(const std::string& mod_id, const std::wstring& mod_dir, bool remove_data);
     void set_game_mod_enabled(size_t game_index, const std::string& mod_id, bool enabled);
     void set_game_all_mods_enabled(size_t game_index, bool enabled);
 

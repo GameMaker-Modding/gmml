@@ -875,4 +875,110 @@ ModInstallResult deploy_mod_directory(const std::wstring& mod_dir,
     return res;
 }
 
+namespace {
+
+bool equals_wide_path_ci(std::wstring a, std::wstring b) {
+    auto trim_sep = [](std::wstring& s) {
+        while (s.size() > 1 && (s.back() == L'\\' || s.back() == L'/')) {
+            if (s.size() == 3 && s[1] == L':') break;
+            s.pop_back();
+        }
+    };
+    trim_sep(a);
+    trim_sep(b);
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        wchar_t ca = (a[i] == L'/') ? L'\\' : static_cast<wchar_t>(std::towlower(a[i]));
+        wchar_t cb = (b[i] == L'/') ? L'\\' : static_cast<wchar_t>(std::towlower(b[i]));
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+bool remove_dir_or_junction(const std::filesystem::path& path, std::string& err) {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        err = "Directory does not exist";
+        return false;
+    }
+    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        if (!RemoveDirectoryW(path.c_str())) {
+            err = "Failed to unlink directory junction (Win32 error " + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        return true;
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    if (ec) {
+        err = ec.message();
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+ModRemoveResult remove_installed_mod(const std::wstring& mod_dir,
+                                     const std::wstring& mods_dir,
+                                     const std::wstring& data_dir,
+                                     const std::string& mod_id,
+                                     bool remove_data) {
+    ModRemoveResult res;
+    if (mod_dir.empty() || mods_dir.empty()) {
+        res.error = "Invalid mod directory path";
+        return res;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path mods_root_canon = std::filesystem::weakly_canonical(std::filesystem::path(mods_dir), ec);
+    if (ec || mods_root_canon.empty()) {
+        res.error = "Cannot resolve mods directory";
+        return res;
+    }
+
+    std::filesystem::path target_norm = std::filesystem::path(mod_dir).lexically_normal();
+    while (!target_norm.empty() && target_norm.filename().empty() && target_norm.has_parent_path()) {
+        target_norm = target_norm.parent_path();
+    }
+    const std::filesystem::path leaf = target_norm.filename();
+    if (leaf.empty() || leaf == L"." || leaf == L"..") {
+        res.error = "Refusing to remove invalid mod folder path";
+        return res;
+    }
+
+    const std::filesystem::path parent_canon = std::filesystem::weakly_canonical(target_norm.parent_path(), ec);
+    if (ec || !equals_wide_path_ci(parent_canon.wstring(), mods_root_canon.wstring())) {
+        res.error = "Target folder is not a direct child of mods/";
+        return res;
+    }
+
+    const std::filesystem::path safe_target = mods_root_canon / leaf;
+    std::string rm_err;
+    if (!remove_dir_or_junction(safe_target, rm_err)) {
+        res.error = "Failed to remove mod folder (is a file open?): " + rm_err;
+        return res;
+    }
+
+    if (remove_data && !data_dir.empty() && is_safe_mod_id(mod_id)) {
+        const std::filesystem::path data_root_canon = std::filesystem::weakly_canonical(std::filesystem::path(data_dir), ec);
+        if (!ec && !data_root_canon.empty()) {
+            const std::filesystem::path data_target = data_root_canon / utf8_to_wide(mod_id);
+            if (is_path_within_dir(data_target.lexically_normal(), data_root_canon) &&
+                GetFileAttributesW(data_target.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                std::string data_err;
+                if (!remove_dir_or_junction(data_target, data_err)) {
+                    res.error = "Mod removed, but failed to delete user data folder: " + data_err;
+                    return res;
+                }
+                res.data_removed = true;
+            }
+        }
+    }
+
+    res.ok = true;
+    return res;
+}
+
 } // namespace gmml

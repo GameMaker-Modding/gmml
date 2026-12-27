@@ -26,7 +26,6 @@ private:
     std::wstring browse_for_exe();
     std::wstring browse_for_folder();
     std::wstring browse_for_mod_package();
-    std::wstring browse_for_mod_save_path(const std::wstring& default_filename);
 
     LauncherState& state_;
     HWND           owner_hwnd_ = nullptr;
@@ -59,6 +58,13 @@ private:
     char           market_url_buf_[512] = {};
     char           market_mirror_buf_[256] = {};
     bool           market_auto_fetched_ = false;
+
+    // Mod removal confirmation popup state
+    std::string    pending_remove_mod_id_;
+    std::string    pending_remove_mod_name_;
+    std::wstring   pending_remove_mod_dir_;
+    bool           pending_remove_has_data_ = false;
+    bool           pending_remove_delete_data_ = false;
 
     // Dockable window visibility & layout state
     bool           show_library_ = true;

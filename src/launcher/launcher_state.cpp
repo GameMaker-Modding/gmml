@@ -448,20 +448,45 @@ bool LauncherState::install_mod_archive(const std::wstring& archive_path) {
     return true;
 }
 
-bool LauncherState::pack_mod(const std::wstring& mod_dir, const std::wstring& output_path) {
-    auto res = pack_mod_directory(mod_dir, output_path);
-    if (!res.ok) {
-        push_log("ERROR", "Launcher", "Failed to pack mod: " + res.error);
+bool LauncherState::remove_local_mod(const std::string& mod_id,
+                                     const std::wstring& mod_dir,
+                                     bool remove_data) {
+    if (is_game_running()) {
+        push_log("WARN", "Launcher", "Stop the running game before removing a mod.");
         return false;
     }
 
-    const double kb = static_cast<double>(res.archive_bytes) / 1024.0;
-    char size_buf[32];
-    std::snprintf(size_buf, sizeof(size_buf), "%.1f KB", kb);
-    push_log("INFO", "Launcher",
-             "Packed mod " + res.mod_id + " v" + res.version + " (" +
-             std::to_string(res.files_packed) + " files, " + size_buf + ") -> " +
-             wide_to_utf8(output_path));
+    auto res = remove_installed_mod(mod_dir, mods_dir, data_dir, mod_id, remove_data);
+    refresh_local_mods();
+
+    if (!res.ok) {
+        push_log("ERROR", "Launcher", "Failed to remove mod '" + mod_id + "': " + res.error);
+        return false;
+    }
+
+    bool config_changed = false;
+    {
+        std::lock_guard lock(mutex);
+        for (auto& g : games) {
+            if (g.enabled_mods.erase(mod_id) > 0) {
+                config_changed = true;
+            }
+        }
+    }
+    if (config_changed) {
+        save_config();
+    }
+
+    std::string msg = "Removed mod: " + mod_id;
+    if (res.data_removed) {
+        msg += " (including user data)";
+    } else if (!data_dir.empty() && is_safe_mod_id(mod_id)) {
+        std::error_code ec;
+        if (std::filesystem::exists(std::filesystem::path(data_dir) / utf8_to_wide(mod_id), ec) && !ec) {
+            msg += " (user data preserved in data/" + mod_id + "/)";
+        }
+    }
+    push_log("INFO", "Launcher", msg);
     return true;
 }
 

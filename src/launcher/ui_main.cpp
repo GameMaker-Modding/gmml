@@ -85,24 +85,6 @@ std::wstring UiMain::browse_for_mod_package() {
     return {};
 }
 
-std::wstring UiMain::browse_for_mod_save_path(const std::wstring& default_filename) {
-    wchar_t file_buf[MAX_PATH] = {};
-    wcsncpy_s(file_buf, default_filename.c_str(), _TRUNCATE);
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner   = owner_hwnd_;
-    ofn.lpstrFilter = L"GMML Mod Package (*.gmmod)\0*.gmmod\0All Files (*.*)\0*.*\0";
-    ofn.lpstrFile   = file_buf;
-    ofn.nMaxFile    = MAX_PATH;
-    ofn.lpstrDefExt = L"gmmod";
-    ofn.lpstrTitle  = L"Export Mod as .gmmod Package";
-    ofn.Flags       = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (GetSaveFileNameW(&ofn)) {
-        return file_buf;
-    }
-    return {};
-}
-
 void UiMain::build_default_dock_layout(unsigned int dockspace_id, float width, float height) {
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
@@ -691,8 +673,7 @@ void UiMain::render_mods_tab() {
     ImGui::Separator();
 
     std::vector<std::pair<std::string, bool>> toggles;
-    std::wstring pack_mod_dir;
-    std::wstring pack_default_name;
+    bool open_remove_popup = false;
 
     if (local_mods_copy.empty()) {
         ImGui::TextDisabled("No mods found in mods/. Click 'Install .gmmod...' or drag & drop a .gmmod file here.");
@@ -702,7 +683,7 @@ void UiMain::render_mods_tab() {
         ImGui::TableSetupColumn("Version", ImGuiTableColumnFlags_WidthFixed, 72.0f);
         ImGui::TableSetupColumn("Author", ImGuiTableColumnFlags_WidthFixed, 96.0f);
         ImGui::TableSetupColumn("Status");
-        ImGui::TableSetupColumn("Package", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 118.0f);
         ImGui::TableHeadersRow();
 
         const bool can_edit = (sel_idx >= 0) && !sel_is_running;
@@ -752,25 +733,88 @@ void UiMain::render_mods_tab() {
             }
 
             ImGui::TableSetColumnIndex(5);
-            ImGui::BeginDisabled(!m.error.empty() || m.mod_dir.empty());
-            if (ImGui::SmallButton(("Pack##pack_" + m.id).c_str())) {
-                pack_mod_dir = m.mod_dir;
-                std::string def = m.id;
-                if (!m.version.empty()) {
-                    def += "-";
-                    for (char c : m.version) {
-                        def.push_back((std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-') ? c : '_');
-                    }
-                }
-                def += ".gmmod";
-                pack_default_name = utf8_to_wide(def);
+            const bool can_open_data = !state_.data_dir.empty() && is_safe_mod_id(m.id);
+            ImGui::BeginDisabled(!can_open_data);
+            if (ImGui::SmallButton(("Data##data_" + m.id).c_str())) {
+                const auto mod_data_dir = std::filesystem::path(state_.data_dir) / utf8_to_wide(m.id);
+                std::error_code ec;
+                std::filesystem::create_directories(mod_data_dir, ec);
+                ShellExecuteW(owner_hwnd_, L"open", mod_data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Export as .gmmod package");
+                ImGui::SetTooltip("Open data/%s/ in Explorer", m.id.c_str());
+            }
+            ImGui::EndDisabled();
+
+            ImGui::SameLine();
+            ImGui::BeginDisabled(running || m.mod_dir.empty());
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.20f, 0.20f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.27f, 0.27f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.14f, 0.14f, 1.0f));
+            if (ImGui::SmallButton(("Remove##rm_" + m.id).c_str())) {
+                pending_remove_mod_id_      = m.id;
+                pending_remove_mod_name_    = m.name.empty() ? m.id : m.name;
+                pending_remove_mod_dir_     = m.mod_dir;
+                pending_remove_delete_data_ = false;
+                pending_remove_has_data_    = false;
+                if (!state_.data_dir.empty() && is_safe_mod_id(m.id)) {
+                    std::error_code ec;
+                    pending_remove_has_data_ =
+                        std::filesystem::exists(std::filesystem::path(state_.data_dir) / utf8_to_wide(m.id), ec) && !ec;
+                }
+                open_remove_popup = true;
+            }
+            ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", running
+                                            ? "Stop the running game before removing a mod"
+                                            : "Remove this mod from mods/");
             }
             ImGui::EndDisabled();
         }
         ImGui::EndTable();
+    }
+
+    if (open_remove_popup) {
+        ImGui::OpenPopup("Remove Mod?");
+    }
+
+    bool confirm_remove = false;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Remove Mod?", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+        ImGui::Text("Remove mod \"%s\" (%s)?", pending_remove_mod_name_.c_str(), pending_remove_mod_id_.c_str());
+        ImGui::TextDisabled("Folder: %s", wide_to_utf8(pending_remove_mod_dir_).c_str());
+        ImGui::Spacing();
+        if (pending_remove_has_data_) {
+            std::string chk_label = "Also delete user data (data/" + pending_remove_mod_id_ + "/)";
+            ImGui::Checkbox(chk_label.c_str(), &pending_remove_delete_data_);
+            ImGui::TextDisabled("Leave unchecked to keep saved configs and statistics.");
+        } else {
+            ImGui::TextDisabled("This permanently deletes the mod folder from mods/.");
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.20f, 0.20f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.84f, 0.27f, 0.27f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.58f, 0.14f, 0.14f, 1.0f));
+        if (ImGui::Button("Remove", ImVec2(120.0f, 0.0f))) {
+            confirm_remove = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (confirm_remove) {
+        state_.remove_local_mod(pending_remove_mod_id_, pending_remove_mod_dir_, pending_remove_delete_data_);
     }
 
     if (sel_idx >= 0 && !sel_is_running) {
@@ -781,13 +825,6 @@ void UiMain::render_mods_tab() {
         }
         for (const auto& [id, en] : toggles) {
             state_.set_game_mod_enabled(static_cast<size_t>(sel_idx), id, en);
-        }
-    }
-
-    if (!pack_mod_dir.empty()) {
-        auto out_path = browse_for_mod_save_path(pack_default_name);
-        if (!out_path.empty()) {
-            state_.pack_mod(pack_mod_dir, out_path);
         }
     }
 }
