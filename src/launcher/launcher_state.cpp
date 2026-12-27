@@ -107,6 +107,7 @@ void LauncherState::initialize() {
     }
     refresh_local_mods();
     push_log("INFO", "Launcher", "GMML Launcher ready. Mods dir: " + wide_to_utf8(mods_dir));
+    check_for_updates(false);
 }
 
 void LauncherState::shutdown() {
@@ -159,6 +160,10 @@ void LauncherState::load_config() {
         if (j.contains("download_mirror") && j["download_mirror"].is_string()) {
             std::lock_guard lock(mutex);
             download_mirror = j["download_mirror"].get<std::string>();
+        }
+        if (j.contains("skipped_update_version") && j["skipped_update_version"].is_string()) {
+            std::lock_guard lock(mutex);
+            skipped_update_version = j["skipped_update_version"].get<std::string>();
         }
         if (j.contains("games") && j["games"].is_array()) {
             std::lock_guard lock(mutex);
@@ -224,11 +229,13 @@ void LauncherState::save_config() {
     std::string sm_str = "name";
     std::string reg_url;
     std::string dl_mirror;
+    std::string skipped_ver;
     {
         std::lock_guard lock(mutex);
-        sm_str    = (sort_mode == GameSortMode::Recent) ? "recent" : "name";
-        reg_url   = registry_url;
-        dl_mirror = download_mirror;
+        sm_str      = (sort_mode == GameSortMode::Recent) ? "recent" : "name";
+        reg_url     = registry_url;
+        dl_mirror   = download_mirror;
+        skipped_ver = skipped_update_version;
         for (const auto& g : games) {
             nlohmann::json entry = {
                 {"name", g.name},
@@ -253,6 +260,7 @@ void LauncherState::save_config() {
         {"sort_mode", sm_str},
         {"registry_url", reg_url},
         {"download_mirror", dl_mirror},
+        {"skipped_update_version", skipped_ver},
         {"games", arr},
     };
     std::lock_guard file_lock(config_file_mutex_);
@@ -538,6 +546,8 @@ void LauncherState::bg_worker_loop() {
             run_fetch_registry_job();
         } else if (job.kind == BgJob::Kind::InstallRegistryMod) {
             run_install_registry_mod_job(job.registry_entry);
+        } else if (job.kind == BgJob::Kind::CheckUpdate) {
+            run_check_update_job(job.manual_update);
         }
     }
 }
@@ -583,6 +593,62 @@ void LauncherState::set_registry_settings(const std::string& url, const std::str
         download_mirror = mirror;
     }
     save_config();
+}
+
+void LauncherState::check_for_updates(bool manual) {
+    if (update_checking_.exchange(true)) return;
+    BgJob job;
+    job.kind          = BgJob::Kind::CheckUpdate;
+    job.manual_update = manual;
+    {
+        std::lock_guard lock(bg_mutex_);
+        bg_jobs_.push_back(std::move(job));
+    }
+    bg_cv_.notify_one();
+}
+
+void LauncherState::skip_update_version(const std::string& version) {
+    {
+        std::lock_guard lock(mutex);
+        skipped_update_version = version;
+    }
+    save_config();
+}
+
+void LauncherState::run_check_update_job(bool manual) {
+#ifndef GMML_VERSION
+#define GMML_VERSION "0.1.0"
+#endif
+    auto info = check_for_launcher_update(GMML_VERSION, kGmmlReleasesApiUrl, &bg_stop_);
+    std::string skipped_ver;
+    {
+        std::lock_guard lock(mutex);
+        update_info    = info;
+        update_checked = true;
+        skipped_ver    = skipped_update_version;
+        if (manual) {
+            update_popup_pending = true;
+        }
+    }
+    update_checking_.store(false);
+
+    if (bg_stop_.load()) return;
+
+    if (!info.ok) {
+        if (manual) {
+            push_log("WARN", "Updater", "Update check failed: " + info.error);
+        }
+        return;
+    }
+
+    if (info.update_available) {
+        if (manual || info.latest_version != skipped_ver) {
+            push_log("INFO", "Updater",
+                     "GMML update available: v" + info.current_version + " -> v" + info.latest_version);
+        }
+    } else if (manual) {
+        push_log("INFO", "Updater", "GMML is up to date (v" + info.current_version + ").");
+    }
 }
 
 void LauncherState::run_fetch_registry_job() {

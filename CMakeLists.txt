@@ -233,6 +233,8 @@ if(GMML_IS_X64)
         src/common/process_launcher.h
         src/common/registry.cpp
         src/common/registry.h
+        src/common/updater.cpp
+        src/common/updater.h
     )
     target_include_directories(gmml_host PUBLIC "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(gmml_host PUBLIC

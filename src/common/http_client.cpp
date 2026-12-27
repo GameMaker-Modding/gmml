@@ -84,6 +84,8 @@ bool perform_http_get(const std::string& url,
                       const std::function<bool(const uint8_t*, size_t, std::string&)>& sink,
                       HttpProgressCallback on_progress,
                       const std::atomic<bool>* cancel_flag,
+                      std::string_view accept_header,
+                      uint32_t timeout_ms,
                       uint32_t& out_status,
                       uint64_t& out_written,
                       std::string& out_error) {
@@ -112,7 +114,9 @@ bool perform_http_get(const std::string& url,
         return false;
     }
 
-    WinHttpSetTimeouts(session, 15000, 15000, 30000, 30000);
+    const int t_ms  = static_cast<int>(timeout_ms > 0 ? timeout_ms : 15000);
+    const int rw_ms = std::max(t_ms, 30000);
+    WinHttpSetTimeouts(session, t_ms, t_ms, rw_ms, rw_ms);
     DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy));
 
@@ -134,7 +138,14 @@ bool perform_http_get(const std::string& url,
     DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
     WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
 
-    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+    std::wstring extra_headers;
+    if (!accept_header.empty()) {
+        extra_headers = L"Accept: " + utf8_to_wide(std::string(accept_header)) + L"\r\n";
+    }
+    const wchar_t* hdr_ptr = extra_headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra_headers.c_str();
+    const DWORD    hdr_len = extra_headers.empty() ? 0 : static_cast<DWORD>(extra_headers.size());
+
+    if (!WinHttpSendRequest(request, hdr_ptr, hdr_len,
                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
         out_error = "HTTP request failed: " + format_win32_error(GetLastError());
         return false;
@@ -291,7 +302,9 @@ std::string apply_download_mirror(const std::string& url, const std::string& mir
 HttpBytesResult http_get_bytes(const std::string& url,
                                uint64_t max_bytes,
                                HttpProgressCallback on_progress,
-                               const std::atomic<bool>* cancel_flag) {
+                               const std::atomic<bool>* cancel_flag,
+                               std::string_view accept_header,
+                               uint32_t timeout_ms) {
     HttpBytesResult res;
     uint64_t written = 0;
     auto sink = [&](const uint8_t* ptr, size_t n, std::string&) -> bool {
@@ -299,7 +312,7 @@ HttpBytesResult http_get_bytes(const std::string& url,
         return true;
     };
     res.ok = perform_http_get(url, max_bytes, sink, std::move(on_progress), cancel_flag,
-                              res.status_code, written, res.error);
+                              accept_header, timeout_ms, res.status_code, written, res.error);
     if (!res.ok) res.body.clear();
     return res;
 }
@@ -331,7 +344,7 @@ HttpFileResult http_download_file(const std::string& url,
     };
 
     res.ok = perform_http_get(url, max_bytes, sink, std::move(on_progress), cancel_flag,
-                              res.status_code, res.bytes_written, res.error);
+                              {}, 15000, res.status_code, res.bytes_written, res.error);
     fout.close();
     if (!res.ok) {
         std::filesystem::remove(dest_path, ec);

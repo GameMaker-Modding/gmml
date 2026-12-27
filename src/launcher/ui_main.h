@@ -22,6 +22,7 @@ private:
     void render_marketplace_tab();
     void render_inspector_tab();
     void render_console_tab();
+    void render_update_modal();
 
     std::wstring browse_for_exe();
     std::wstring browse_for_folder();
@@ -73,6 +74,7 @@ private:
     bool           show_inspector_ = true;
     bool           show_console_ = true;
     bool           reset_layout_ = false;
+    bool           open_update_modal_ = false;
 };
 
 } // namespace gmml

@@ -1,5 +1,6 @@
 #include "launcher/ui_main.h"
 
+#include "common/http_client.h"
 #include "common/log.h"
 
 #include <commdlg.h>
@@ -157,6 +158,64 @@ void UiMain::render() {
             }
             ImGui::EndMenu();
         }
+
+        const bool checking_upd = state_.is_update_checking();
+        if (ImGui::BeginMenu("Help")) {
+            ImGui::BeginDisabled(checking_upd);
+            if (ImGui::MenuItem(checking_upd ? "Checking for Updates..." : "Check for Updates...")) {
+                state_.check_for_updates(true);
+            }
+            ImGui::EndDisabled();
+            if (ImGui::MenuItem("Open GitHub Repository")) {
+                ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(kGmmlRepoUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            if (ImGui::MenuItem("Open Releases Page")) {
+                ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(kGmmlReleasesUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            ImGui::Separator();
+#ifndef GMML_VERSION
+#define GMML_VERSION "0.1.0"
+#endif
+            ImGui::BeginDisabled(true);
+            ImGui::MenuItem("GMML v" GMML_VERSION);
+            ImGui::EndDisabled();
+            ImGui::EndMenu();
+        }
+
+        bool show_upd_badge = false;
+        std::string badge_ver;
+        {
+            std::lock_guard lock(state_.mutex);
+            if (state_.update_popup_pending) {
+                state_.update_popup_pending = false;
+                open_update_modal_ = true;
+            }
+            if (state_.update_info.ok && state_.update_info.update_available &&
+                state_.update_info.latest_version != state_.skipped_update_version) {
+                show_upd_badge = true;
+                badge_ver = state_.update_info.latest_version;
+            }
+        }
+
+        if (show_upd_badge) {
+            const std::string badge = "Update Available: v" + badge_ver;
+            const float btn_w = ImGui::CalcTextSize(badge.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f + 8.0f;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            if (avail > btn_w) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - btn_w);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.52f, 0.28f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.64f, 0.36f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12f, 0.42f, 0.22f, 1.0f));
+            if (ImGui::SmallButton(badge.c_str())) {
+                open_update_modal_ = true;
+            }
+            ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("GMML v%s is available (current: v%s). Click for details.",
+                                  badge_ver.c_str(), GMML_VERSION);
+            }
+        }
         ImGui::EndMenuBar();
     }
 
@@ -180,6 +239,7 @@ void UiMain::render() {
     }
 
     ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+    render_update_modal();
     ImGui::End();
 
     if (show_library_) {
@@ -219,6 +279,135 @@ void UiMain::render() {
 
     if (focus_mods_after_reset && show_mods_) {
         ImGui::SetWindowFocus("Mods");
+    }
+}
+
+void UiMain::render_update_modal() {
+    if (open_update_modal_) {
+        ImGui::OpenPopup("GMML Update");
+        open_update_modal_ = false;
+    }
+
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("GMML Update", nullptr,
+                                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+        return;
+    }
+
+    LauncherUpdateInfo info;
+    std::string mirror;
+    {
+        std::lock_guard lock(state_.mutex);
+        info   = state_.update_info;
+        mirror = state_.download_mirror;
+    }
+
+    bool want_retry = false;
+    std::string skip_ver;
+
+    if (!info.ok) {
+        ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f), "Failed to check for updates.");
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(440.0f);
+        ImGui::TextUnformatted(info.error.empty() ? "Unknown network error." : info.error.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::Button("Retry", ImVec2(100.0f, 0.0f))) {
+            want_retry = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Open Releases Page")) {
+            ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(kGmmlReleasesUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close", ImVec2(90.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+    } else if (info.update_available) {
+        ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.50f, 1.0f), "A new version of GMML is available!");
+        ImGui::Spacing();
+        ImGui::Text("Current version: v%s", info.current_version.c_str());
+        ImGui::Text("Latest version:  v%s", info.latest_version.c_str());
+        if (info.published_at.size() >= 10) {
+            ImGui::TextDisabled("Released: %s", info.published_at.substr(0, 10).c_str());
+        }
+
+        if (!info.release_notes.empty()) {
+            ImGui::Spacing();
+            ImGui::TextDisabled("Release Notes:");
+            ImGui::BeginChild("UpdateNotesScroll", ImVec2(460.0f, 180.0f), ImGuiChildFlags_Borders);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(info.release_notes.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndChild();
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (!info.download_url.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.52f, 0.28f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.64f, 0.36f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12f, 0.42f, 0.22f, 1.0f));
+            if (ImGui::Button("Download ZIP")) {
+                const std::string dl = apply_download_mirror(info.download_url, mirror);
+                ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(dl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered() && info.download_size_bytes > 0) {
+                const double mb = static_cast<double>(info.download_size_bytes) / (1024.0 * 1024.0);
+                ImGui::SetTooltip("Open portable ZIP download in browser (%.2f MB)", mb);
+            }
+            ImGui::SameLine();
+        }
+
+        if (ImGui::Button("Open Release Page")) {
+            const std::string url = info.release_url.empty() ? std::string(kGmmlReleasesUrl) : info.release_url;
+            ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Skip This Version")) {
+            skip_ver = info.latest_version;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close", ImVec2(80.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+    } else {
+        ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.50f, 1.0f), "You are up to date!");
+        ImGui::Spacing();
+        ImGui::Text("Current version: GMML v%s", info.current_version.c_str());
+        if (!info.has_release) {
+            ImGui::TextDisabled("No official GitHub Release has been published yet.");
+        } else if (!info.latest_version.empty()) {
+            ImGui::TextDisabled("Latest release: v%s", info.latest_version.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::Button("Open Releases Page")) {
+            ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(kGmmlReleasesUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close", ImVec2(90.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+    }
+
+    ImGui::EndPopup();
+
+    if (!skip_ver.empty()) {
+        state_.skip_update_version(skip_ver);
+    }
+    if (want_retry) {
+        state_.check_for_updates(true);
     }
 }
 

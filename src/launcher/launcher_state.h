@@ -3,6 +3,7 @@
 #include "common/ipc_channel.h"
 #include "common/pe_utils.h"
 #include "common/registry.h"
+#include "common/updater.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -120,6 +121,10 @@ public:
     void cancel_marketplace_download();
     void set_registry_settings(const std::string& url, const std::string& mirror);
 
+    // Launcher Update Check
+    void check_for_updates(bool manual);
+    void skip_update_version(const std::string& version);
+
     void launch_game(size_t index);
     void attach_pid(uint32_t pid);
     void stop_game();
@@ -152,6 +157,12 @@ public:
     std::string                        registry_error;
     bool                               registry_loaded = false;
     std::string                        active_download_mod_id;
+
+    // Launcher update check state (guard with `mutex`)
+    std::string                        skipped_update_version;
+    LauncherUpdateInfo                 update_info;
+    bool                               update_checked = false;
+    bool                               update_popup_pending = false;
 
     // Shared UI-visible state (guard with `mutex`)
     std::mutex mutex;
@@ -192,17 +203,19 @@ public:
     void     bump_games_version() { games_version_.fetch_add(1); }
     bool     is_registry_fetching() const { return registry_fetching_.load(); }
     bool     is_registry_installing() const { return registry_installing_.load(); }
+    bool     is_update_checking() const { return update_checking_.load(); }
     uint64_t download_bytes() const { return dl_bytes_.load(); }
     uint64_t download_total() const { return dl_total_.load(); }
 
 private:
     struct BgJob {
-        enum class Kind { ScanFolder, BackfillMetadata, FetchRegistry, InstallRegistryMod };
+        enum class Kind { ScanFolder, BackfillMetadata, FetchRegistry, InstallRegistryMod, CheckUpdate };
         Kind                      kind = Kind::ScanFolder;
         uint64_t                  generation = 0;
         std::wstring              folder_path;
         std::vector<std::wstring> backfill_paths;
         RegistryModEntry          registry_entry;
+        bool                      manual_update = false;
     };
 
     bool add_game_profile_preinspected(const std::wstring& exe_path, const PeFileInspection& info, bool select_profile);
@@ -211,6 +224,7 @@ private:
     void run_backfill_job(const std::vector<std::wstring>& paths, uint64_t gen);
     void run_fetch_registry_job();
     void run_install_registry_mod_job(const RegistryModEntry& entry);
+    void run_check_update_job(bool manual);
     void clear_running_process_handle();
     void on_ipc_message(const nlohmann::json& msg);
     static nlohmann::json parse_user_value(const std::string& raw);
@@ -240,6 +254,7 @@ private:
 
     std::atomic<bool>             registry_fetching_{false};
     std::atomic<bool>             registry_installing_{false};
+    std::atomic<bool>             update_checking_{false};
     std::atomic<uint64_t>         dl_bytes_{0};
     std::atomic<uint64_t>         dl_total_{0};
     std::atomic<bool>             dl_cancel_{false};

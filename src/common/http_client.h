@@ -35,7 +35,9 @@ std::string apply_download_mirror(const std::string& url, const std::string& mir
 HttpBytesResult http_get_bytes(const std::string& url,
                                uint64_t max_bytes = 16ULL * 1024 * 1024,
                                HttpProgressCallback on_progress = nullptr,
-                               const std::atomic<bool>* cancel_flag = nullptr);
+                               const std::atomic<bool>* cancel_flag = nullptr,
+                               std::string_view accept_header = {},
+                               uint32_t timeout_ms = 15000);
 
 // Stream a URL directly to disk using WinHTTP (honors Windows system proxy & HTTPS redirects).
 HttpFileResult http_download_file(const std::string& url,
