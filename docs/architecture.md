@@ -75,17 +75,15 @@ gmml/
 │   ├── quickjs-ng/
 │   └── json/
 ├── src/
-│   ├── common/                   # Shared types, PE utilities, logging, Named Pipe IPC
+│   ├── common/                   # Shared types, PE utilities, logging, IPC, packager, launcher core
 │   ├── core/                     # Builds gmml_core_x86.dll & gmml_core_x64.dll
 │   │   ├── backend_gm8/          # GM 8.0 / 8.1 Delphi runtime backend
 │   │   ├── backend_gms/          # GMS 1.4 / GMS 2 VM & YYC runtime backend
 │   │   └── script/               # QuickJS-NG engine & mod manager
 │   ├── injector_x86/             # Builds gmml_inject_x86.exe for WOW64 injection
-│   └── launcher/                 # Builds gmml_launcher.exe (Win32 + D3D11 + ImGui)
-├── mods/
-│   └── example_hud/              # Read-only mod code & bundled assets
-└── data/
-    └── <mod_id>/                 # Persistent per-mod user data, configs, and custom assets
+│   ├── launcher/                 # Builds gmml_launcher.exe (Win32 + D3D11 + ImGui)
+│   └── cli/                      # Builds gmml.exe developer CLI
+└── build/bin/                    # Runtime binaries plus sibling mods/ and data/ directories
 ```
 
 ## Build
@@ -107,7 +105,7 @@ Outputs are placed in `build/bin/`:
 - **Phase 1 (Minimal Common Closed Loop)**:
   - Dual-arch launcher + suspended injection + Named Pipe IPC.
   - GM8 (8.0/8.1) & GMS1/GMS2 (VM/YYC, x86/x64) runtime detection, `Function_Add` capture, `DoAStep` & `Draw_Room` hooks, global/instance/array variable access.
-  - QuickJS-NG engine (`gm`, `gml`, `fs`, `console` in GML `snake_case` style), hot reload, live Inspector in Launcher, `example_hud` sample mod.
+  - QuickJS-NG engine (`gm`, `gml`, `fs`, `console` in GML `snake_case` style), live Inspector in Launcher, and `gmml` CLI scaffolding.
 - **Phase 2 (Multiplayer & Boss HUD Foundations)**:
   - `onRoomStart` / `onRoomEnd`, `onEvent` / `onScript` (including YYC `InitLLVM`/`pGMLFuncs` dynamic inline hooks).
   - Background-threaded `net` module (TCP / UDP / WebSocket client with main-thread callback dispatch).

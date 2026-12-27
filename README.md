@@ -38,23 +38,36 @@ Unlike traditional GameMaker mod workflows that unpack and patch `data.win` or g
 
 ## Writing a Mod
 
-Each mod lives in `mods/<mod_id>/` with a `manifest.json` and an ES Module entry script (see [`mods/example_hud`](mods/example_hud)):
+GMML ships with a standalone developer CLI (**`gmml.exe`** in `build/bin/`). Add `build/bin/` to your `PATH` (or invoke `.\build\bin\gmml.exe` directly) to scaffold, deploy, test, and package mods.
 
-**`mods/hello_world/manifest.json`**
-```json
-{
-  "id": "hello_world",
-  "name": "Hello World",
-  "version": "1.0.0",
-  "author": "YourName",
-  "entry": "main.js"
-}
+### 1. Create a Mod Project
+
+```powershell
+gmml new hello_world --name "Hello World" --author YourName
+cd hello_world
 ```
 
-**`mods/hello_world/main.js`**
-```js
-/// <reference path="../../docs/gmml.d.ts" />
+This generates a standalone repository following the standard GMML mod layout (with `gmml.d.ts` embedded from `gmml.exe` for immediate VS Code IntelliSense):
 
+```text
+hello_world/
+├── mod/               # Pure runtime & packable mod root (1:1 with mods/<id>/ and .gmmod)
+│   ├── manifest.json  # Mod metadata (id, name, version, author, entry)
+│   └── main.js        # ES Module entry script
+├── types/
+│   └── gmml.d.ts      # GMML API definitions (refresh anytime via `gmml update-types`)
+├── jsconfig.json      # Enables automatic IntelliSense across mod/**/*.js
+├── README.md
+└── .gitignore
+```
+
+*(Optional: keep user-editable external configs or asset packs in a sibling `presets/` folder outside `mod/` so they stay separate from the `.gmmod` package and can be deployed into `data/<mod_id>/configs/`.)*
+
+### 2. Edit Your Mod
+
+Open the project folder in VS Code and edit `mod/main.js`:
+
+```js
 const hud_font = gm.font_add("Microsoft YaHei UI", 16);
 
 gm.hook_draw_gui(() => {
@@ -64,45 +77,39 @@ gm.hook_draw_gui(() => {
 });
 ```
 
-Mods can be packaged into `.gmmod` archives directly from the launcher and installed by dropping `.gmmod` / `.zip` files onto the launcher window.
+### 3. Deploy & Test
 
-### Recommended Mod Repository Layout
-
-For standalone mod projects, keep shippable mod files inside a dedicated `mod/` subdirectory so development files (`README.md`, `presets/`, `types/`, `analysis/`, `dist/`) never leak into `.gmmod` packages:
-
-```text
-my-mod/
-├── mod/               # Pure runtime & packable mod root (1:1 with mods/<id>/ and .gmmod)
-│   ├── manifest.json
-│   ├── main.js
-│   └── ...
-├── presets/           # Optional external user configs/packs (distributed separately for data/<id>/)
-├── types/
-│   └── gmml.d.ts      # Copy of docs/gmml.d.ts for standalone IDE IntelliSense
-├── jsconfig.json      # Includes mod/**/*.js and types/**/*.d.ts
-├── dist/              # (gitignored) Built .gmmod release archives
-└── README.md
-```
-
-Use the bundled **`gmml.exe`** CLI (add `build/bin/` to your `PATH`) to scaffold, deploy, package, and test mods from the terminal:
+Deploy `mod/` cleanly into GMML's runtime `mods/` directory and launch a game directly from the terminal (or enable the mod in `gmml_launcher.exe`):
 
 ```powershell
-# Create a new mod project following the standard layout (with embedded gmml.d.ts)
-gmml new my_mod --name "My Mod" --author YourName
-cd my_mod
-
-# Copy mod/ cleanly into <gmml>/mods/my_mod/ (add --presets to also copy presets/ into data/)
+# Mirror mod/ into <gmml>/mods/hello_world/ (add --presets to also copy presets/ into data/)
 gmml deploy
 
-# Package mod/ into dist/my_mod-0.1.0.gmmod
+# Launch any GM8 / GMS1 / GMS2 executable with your mod injected
+gmml run "D:\Games\MyGame.exe" --mods hello_world
+```
+
+### 4. Package & Distribute
+
+```powershell
+# Package mod/ into dist/hello_world-0.1.0.gmmod
 gmml pack
 
-# Launch a game directly with GMML injected
-gmml run "D:\Games\MyGame.exe" --mods my_mod
-
-# Refresh types/gmml.d.ts after upgrading GMML
-gmml update-types
+# Install or upgrade a .gmmod archive via CLI (players can also drag & drop it onto gmml_launcher.exe)
+gmml install dist/hello_world-0.1.0.gmmod
 ```
+
+### CLI Command Reference
+
+| Command | Description |
+|---|---|
+| `gmml new <id> [dir]` | Scaffold a new mod repository (`--name`, `--author`) |
+| `gmml deploy [path]` | Atomically mirror `mod/` into `<gmml>/mods/<id>/` (`--presets`, `--force-presets`) |
+| `gmml pack [path] [-o file]` | Validate and pack `mod/` into a `.gmmod` archive (default: `dist/<id>-<ver>.gmmod`) |
+| `gmml install <archive>` | Install or cleanly upgrade a `.gmmod` / `.zip` package |
+| `gmml update-types [path]` | Sync the latest embedded `gmml.d.ts` into `types/gmml.d.ts` |
+| `gmml list` | List installed mods in `<gmml>/mods/` and their `data/` status |
+| `gmml run <game.exe>` | Launch and inject a game (`--mods id1,id2`, `--no-mods`, `-- <args...>`) |
 
 ## Building from Source
 
@@ -135,7 +142,6 @@ src/
   injector_x86/ # 32-bit launch & injection helper
   launcher/     # ImGui dockable desktop launcher & live inspector
   cli/          # Developer CLI tool (gmml.exe) with embedded gmml.d.ts
-mods/           # Example mod source (mods/example_hud)
 docs/           # TypeScript API definitions (docs/gmml.d.ts)
 third_party/    # Local dependencies (imgui, json, miniz, quickjs-ng, safetyhook, zydis)
 ```
