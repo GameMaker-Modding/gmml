@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
-project(gmml LANGUAGES C CXX)
+project(gmml VERSION 0.1.0 LANGUAGES C CXX)
+
+set(GMML_VERSION "${PROJECT_VERSION}" CACHE STRING "GMML version string")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +9,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# Statically link the MSVC CRT (/MT in Release, /MTd in Debug) so portable releases
+# and injected x86/x64 DLLs require zero external VC++ Redistributable DLLs.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(NOT WIN32)
     message(FATAL_ERROR "GMML currently targets Windows (x86 and x64).")
@@ -36,6 +42,7 @@ if(MSVC)
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         _CRT_SECURE_NO_WARNINGS
+        GMML_VERSION="${GMML_VERSION}"
     )
     add_compile_options(/utf-8 /MP)
 endif()

@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $version = $tag -replace '^v', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building GMML release tag=$tag version=$version"
+
+      - name: Build GMML (x64 & x86 Release, static CRT)
+        shell: pwsh
+        run: .\build.ps1 -Config Release -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Package portable ZIP and SHA256 checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $stage = "release_stage\gmml-$tag-windows"
+          $outDir = "release_out"
+          New-Item -ItemType Directory -Force -Path $stage, $outDir | Out-Null
+
+          $files = @(
+            "build\bin\gmml_launcher.exe",
+            "build\bin\gmml.exe",
+            "build\bin\gmml_core_x64.dll",
+            "build\bin\gmml_core_x86.dll",
+            "build\bin\gmml_inject_x86.exe",
+            "README.md",
+            "LICENSE"
+          )
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Missing release file: $f" }
+            Copy-Item $f -Destination $stage -Force
+          }
+
+          $zipPath = "$outDir\gmml-$tag-windows.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $hashLines = @()
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hashLines += "$zipHash  gmml-$tag-windows.zip"
+          foreach ($bin in @("gmml_launcher.exe","gmml.exe","gmml_core_x64.dll","gmml_core_x86.dll","gmml_inject_x86.exe")) {
+            $h = (Get-FileHash -Path "$stage\$bin" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashLines += "$h  $bin"
+          }
+          $hashLines | Set-Content -Path "$outDir\SHA256SUMS.txt" -Encoding ascii
+          Get-Content "$outDir\SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: GMML ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
+          files: |
+            release_out/gmml-${{ steps.ver.outputs.tag }}-windows.zip
+            release_out/SHA256SUMS.txt

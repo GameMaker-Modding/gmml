@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build GMML (x64 & x86 Release)
+        shell: pwsh
+        run: .\build.ps1 -Config Release
+
+      - name: Verify build artifacts
+        shell: pwsh
+        run: |
+          $required = @(
+            "build\bin\gmml_launcher.exe",
+            "build\bin\gmml.exe",
+            "build\bin\gmml_core_x64.dll",
+            "build\bin\gmml_core_x86.dll",
+            "build\bin\gmml_inject_x86.exe"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing expected artifact: $f" }
+          }
+          .\build\bin\gmml.exe --version

@@ -21,7 +21,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kCliVersion  = "0.1.0";
+#ifndef GMML_VERSION
+#define GMML_VERSION "0.1.0"
+#endif
+
+constexpr const char* kCliVersion  = GMML_VERSION;
 constexpr int         kDtsResId    = 201;
 
 struct GlobalConfig {

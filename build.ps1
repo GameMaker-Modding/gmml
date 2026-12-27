@@ -1,6 +1,7 @@
 param(
     [ValidateSet("Release", "Debug", "RelWithDebInfo")]
-    [string]$Config = "Release"
+    [string]$Config = "Release",
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,7 +23,8 @@ function Invoke-VsBuild {
     Write-Host "`n=== Building GMML ($Arch, $Config) ===" -ForegroundColor Cyan
     # Align console codepage with system ANSI codepage so Ninja's msvc_deps_prefix matches cl.exe /showIncludes.
     $acp = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage
-    $cmd = "chcp $acp >nul && `"$Vcvars`" && cmake -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=$Config && cmake --build $BuildDir --target $Targets"
+    $verArg = if ($Version) { " -DGMML_VERSION=$Version" } else { "" }
+    $cmd = "chcp $acp >nul && `"$Vcvars`" && cmake -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=$Config$verArg && cmake --build $BuildDir --target $Targets"
     cmd.exe /c $cmd
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed for $Arch ($LASTEXITCODE)"
