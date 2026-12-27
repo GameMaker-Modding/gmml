@@ -84,18 +84,11 @@ GMRuntimeKind runtime_from_config(const std::string& s) {
 } // namespace
 
 void LauncherState::initialize() {
-    bin_dir = get_module_directory(nullptr);
+    bin_dir  = get_module_directory(nullptr);
     std::filesystem::path bin(bin_dir);
     root_dir = bin.wstring();
-
-    // Detect development layout (<repo>/build/bin)
-    if (std::filesystem::exists(bin / L"mods")) {
-        mods_dir = (bin / L"mods").wstring();
-    } else if (std::filesystem::exists(bin.parent_path().parent_path() / L"mods")) {
-        root_dir = bin.parent_path().parent_path().wstring();
-        mods_dir = (std::filesystem::path(root_dir) / L"mods").wstring();
-    } else {
-        mods_dir = (bin / L"mods").wstring();
+    mods_dir = (bin / L"mods").wstring();
+    {
         std::error_code ec;
         std::filesystem::create_directories(mods_dir, ec);
     }

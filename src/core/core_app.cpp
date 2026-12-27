@@ -409,19 +409,10 @@ bool CoreApp::initialize(void* dll_module) {
 
     dll_module_ = dll_module;
 
-    // Resolve GMML root directory: if DLL sits in <root>/build/bin or <root>/bin, locate sibling mods/ folder.
+    // Resolve GMML root directory: mods/ and data/ live next to the runtime binaries by default.
     std::filesystem::path dll_dir(get_module_directory(dll_module));
     root_dir_ = dll_dir.wstring();
-    std::filesystem::path candidate = dll_dir / L"mods";
-    if (!std::filesystem::exists(candidate)) {
-        // Also check 2 levels up (development layout: build/bin -> repo root)
-        auto dev_root = dll_dir.parent_path().parent_path();
-        if (std::filesystem::exists(dev_root / L"mods")) {
-            root_dir_ = dev_root.wstring();
-            candidate = dev_root / L"mods";
-        }
-    }
-    mods_dir_ = candidate.wstring();
+    mods_dir_ = (dll_dir / L"mods").wstring();
 
     // Check GMML_MODS_DIR environment override (set by launcher when configured).
     wchar_t env_mods[MAX_PATH] = {};
