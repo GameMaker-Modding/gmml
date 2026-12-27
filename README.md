@@ -33,7 +33,7 @@ Unlike traditional GameMaker mod workflows that unpack and patch `data.win` or g
   - `fs.asset_path()` and `fs.data_asset_path()` bridge both bundled mod assets and user-provided `data/<mod_id>/` assets into GMS1/GMS2 sandboxes so `gml.sprite_add()`, `gml.audio_create_stream()`, etc. work out of the box.
 - **Dockable ImGui Launcher & Live Tools**:
   - Game library with executable/folder drag-and-drop, recursive folder scanning, native icons, search, and name/recently-played sorting.
-  - Per-game mod selection and `.gmmod` one-click packaging & installation (clean upgrades without touching user `data/`).
+  - Per-game mod selection, built-in **Marketplace** (one-click browse, SHA-256 verified install, SemVer updates, optional GitHub mirror prefix), and `.gmmod` drag-and-drop packaging & installation (clean upgrades without touching user `data/`).
   - Real-time Console, Live Room/Instance Variable Inspector (read & edit), and interactive JS REPL.
 
 ## Writing a Mod
@@ -106,7 +106,9 @@ gmml install dist/hello_world-0.1.0.gmmod
 | `gmml new <id> [dir]` | Scaffold a new mod repository (`--name`, `--author`) |
 | `gmml deploy [path]` | Atomically mirror `mod/` into `<gmml>/mods/<id>/` (`--presets`, `--force-presets`) |
 | `gmml pack [path] [-o file]` | Validate and pack `mod/` into a `.gmmod` archive (default: `dist/<id>-<ver>.gmmod`) |
-| `gmml install <archive>` | Install or cleanly upgrade a `.gmmod` / `.zip` package |
+| `gmml install <file\|id>` | Install or upgrade a local `.gmmod`/`.zip` package or a Marketplace mod by ID |
+| `gmml search [keyword]` | Search available mods in the GMML Marketplace registry |
+| `gmml update [id]` | Check and update installed Marketplace mods (all or a specific mod ID) |
 | `gmml update-types [path]` | Sync the latest embedded `gmml.d.ts` into `types/gmml.d.ts` |
 | `gmml list` | List installed mods in `<gmml>/mods/` and their `data/` status |
 | `gmml run <game.exe>` | Launch and inject a game (`--mods id1,id2`, `--no-mods`, `-- <args...>`) |
@@ -129,7 +131,7 @@ cd gmml
 
 This builds both x64 and x86 targets and places all binaries in `build/bin/`:
 - `gmml_launcher.exe` — ImGui desktop launcher
-- `gmml.exe` — developer CLI (`new`, `deploy`, `pack`, `install`, `update-types`, `list`, `run`)
+- `gmml.exe` — developer & Marketplace CLI (`new`, `deploy`, `pack`, `install`, `search`, `update`, `update-types`, `list`, `run`)
 - `gmml_core_x64.dll` / `gmml_core_x86.dll` — injected runtime core DLLs
 - `gmml_inject_x86.exe` — WOW64 helper for launching x86 games from the x64 launcher
 

@@ -13,5 +13,6 @@ out/
 *.log
 gmml_launcher.ini
 gmml_launcher.json
+registry_cache.json
 imgui.ini
 data/

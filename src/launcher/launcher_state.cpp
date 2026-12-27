@@ -98,12 +98,19 @@ void LauncherState::initialize() {
     bg_thread_ = std::thread(&LauncherState::bg_worker_loop, this);
 
     config_path = (bin / L"gmml_launcher.json").wstring();
+    registry_cache_path = (bin / L"registry_cache.json").wstring();
     load_config();
+    if (auto cached = load_cached_registry_index(registry_cache_path); cached.ok) {
+        std::lock_guard lock(mutex);
+        registry_index  = std::move(cached.index);
+        registry_loaded = true;
+    }
     refresh_local_mods();
     push_log("INFO", "Launcher", "GMML Launcher ready. Mods dir: " + wide_to_utf8(mods_dir));
 }
 
 void LauncherState::shutdown() {
+    dl_cancel_.store(true);
     bg_stop_.store(true);
     bg_cv_.notify_all();
     if (bg_thread_.joinable()) {
@@ -141,6 +148,17 @@ void LauncherState::load_config() {
             const std::string sm = j["sort_mode"].get<std::string>();
             std::lock_guard lock(mutex);
             sort_mode = (sm == "recent") ? GameSortMode::Recent : GameSortMode::Name;
+        }
+        if (j.contains("registry_url") && j["registry_url"].is_string()) {
+            const std::string rurl = j["registry_url"].get<std::string>();
+            if (!rurl.empty()) {
+                std::lock_guard lock(mutex);
+                registry_url = rurl;
+            }
+        }
+        if (j.contains("download_mirror") && j["download_mirror"].is_string()) {
+            std::lock_guard lock(mutex);
+            download_mirror = j["download_mirror"].get<std::string>();
         }
         if (j.contains("games") && j["games"].is_array()) {
             std::lock_guard lock(mutex);
@@ -204,9 +222,13 @@ void LauncherState::load_config() {
 void LauncherState::save_config() {
     nlohmann::json arr = nlohmann::json::array();
     std::string sm_str = "name";
+    std::string reg_url;
+    std::string dl_mirror;
     {
         std::lock_guard lock(mutex);
-        sm_str = (sort_mode == GameSortMode::Recent) ? "recent" : "name";
+        sm_str    = (sort_mode == GameSortMode::Recent) ? "recent" : "name";
+        reg_url   = registry_url;
+        dl_mirror = download_mirror;
         for (const auto& g : games) {
             nlohmann::json entry = {
                 {"name", g.name},
@@ -229,6 +251,8 @@ void LauncherState::save_config() {
     nlohmann::json root = {
         {"mods_dir", wide_to_utf8(mods_dir)},
         {"sort_mode", sm_str},
+        {"registry_url", reg_url},
+        {"download_mirror", dl_mirror},
         {"games", arr},
     };
     std::lock_guard file_lock(config_file_mutex_);
@@ -485,7 +509,127 @@ void LauncherState::bg_worker_loop() {
             run_folder_scan_job(job.folder_path, job.generation);
         } else if (job.kind == BgJob::Kind::BackfillMetadata) {
             run_backfill_job(job.backfill_paths, job.generation);
+        } else if (job.kind == BgJob::Kind::FetchRegistry) {
+            run_fetch_registry_job();
+        } else if (job.kind == BgJob::Kind::InstallRegistryMod) {
+            run_install_registry_mod_job(job.registry_entry);
         }
+    }
+}
+
+void LauncherState::refresh_marketplace() {
+    if (registry_fetching_.exchange(true)) return;
+    BgJob job;
+    job.kind = BgJob::Kind::FetchRegistry;
+    {
+        std::lock_guard lock(bg_mutex_);
+        bg_jobs_.push_back(std::move(job));
+    }
+    bg_cv_.notify_one();
+}
+
+void LauncherState::install_marketplace_mod(const RegistryModEntry& entry) {
+    if (registry_installing_.exchange(true)) return;
+    dl_cancel_.store(false);
+    dl_bytes_.store(0);
+    dl_total_.store(entry.size_bytes);
+    {
+        std::lock_guard lock(mutex);
+        active_download_mod_id = entry.id;
+    }
+    BgJob job;
+    job.kind           = BgJob::Kind::InstallRegistryMod;
+    job.registry_entry = entry;
+    {
+        std::lock_guard lock(bg_mutex_);
+        bg_jobs_.push_back(std::move(job));
+    }
+    bg_cv_.notify_one();
+}
+
+void LauncherState::cancel_marketplace_download() {
+    dl_cancel_.store(true);
+}
+
+void LauncherState::set_registry_settings(const std::string& url, const std::string& mirror) {
+    {
+        std::lock_guard lock(mutex);
+        registry_url    = url.empty() ? std::string(kDefaultRegistryUrl) : url;
+        download_mirror = mirror;
+    }
+    save_config();
+}
+
+void LauncherState::run_fetch_registry_job() {
+    std::string url;
+    std::string mirror;
+    {
+        std::lock_guard lock(mutex);
+        url    = registry_url;
+        mirror = download_mirror;
+        registry_error.clear();
+    }
+
+    auto res = fetch_registry_index(url, mirror, registry_cache_path);
+    const size_t mod_count = res.ok ? res.index.mods.size() : 0;
+    {
+        std::lock_guard lock(mutex);
+        if (res.ok) {
+            registry_index  = std::move(res.index);
+            registry_loaded = true;
+            registry_error.clear();
+        } else {
+            registry_error = res.error;
+        }
+    }
+    registry_fetching_.store(false);
+
+    if (res.ok) {
+        push_log("INFO", "Marketplace",
+                 "Fetched registry index (" + std::to_string(mod_count) + " mod(s)) from " + url);
+    } else {
+        push_log("WARN", "Marketplace", "Failed to fetch registry index: " + res.error);
+    }
+}
+
+void LauncherState::run_install_registry_mod_job(const RegistryModEntry& entry) {
+    std::string mirror;
+    {
+        std::lock_guard lock(mutex);
+        mirror = download_mirror;
+    }
+
+    auto progress_cb = [this](uint64_t got, uint64_t total) {
+        dl_bytes_.store(got);
+        if (total > 0) dl_total_.store(total);
+    };
+
+    auto res = install_registry_mod(entry, mods_dir, mirror, progress_cb, &dl_cancel_);
+    {
+        std::lock_guard lock(mutex);
+        active_download_mod_id.clear();
+    }
+    dl_bytes_.store(0);
+    dl_total_.store(0);
+    registry_installing_.store(false);
+
+    if (!res.ok) {
+        push_log("ERROR", "Marketplace", "Failed to install '" + entry.id + "': " + res.error);
+        return;
+    }
+
+    refresh_local_mods();
+    if (res.upgraded) {
+        std::string ver_info = res.previous_version.empty()
+                                   ? ("v" + res.version)
+                                   : ("v" + res.previous_version + " -> v" + res.version);
+        push_log("INFO", "Marketplace",
+                 "Updated mod '" + res.mod_name + "' (" + res.mod_id + " " + ver_info +
+                 ", " + std::to_string(res.files_installed) + " files)");
+    } else {
+        push_log("INFO", "Marketplace",
+                 "Installed mod '" + res.mod_name + "' (" + res.mod_id + " v" + res.version +
+                 ", " + std::to_string(res.files_installed) + " files)");
     }
 }
 

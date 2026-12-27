@@ -19,6 +19,7 @@ private:
     void render_top_bar();
     void render_library_panel();
     void render_mods_tab();
+    void render_marketplace_tab();
     void render_inspector_tab();
     void render_console_tab();
 
@@ -52,9 +53,17 @@ private:
     GameSortMode        cached_sort_mode_ = GameSortMode::Name;
     std::vector<size_t> visible_game_indices_;
 
+    // Marketplace filter & settings popup state
+    char           market_filter_[128] = {};
+    int            market_status_filter_ = 0; // 0=All, 1=Updates, 2=Installed, 3=Not Installed
+    char           market_url_buf_[512] = {};
+    char           market_mirror_buf_[256] = {};
+    bool           market_auto_fetched_ = false;
+
     // Dockable window visibility & layout state
     bool           show_library_ = true;
     bool           show_mods_ = true;
+    bool           show_marketplace_ = true;
     bool           show_inspector_ = true;
     bool           show_console_ = true;
     bool           reset_layout_ = false;

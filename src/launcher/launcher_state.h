@@ -2,6 +2,7 @@
 
 #include "common/ipc_channel.h"
 #include "common/pe_utils.h"
+#include "common/registry.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -113,6 +114,12 @@ public:
     void set_game_mod_enabled(size_t game_index, const std::string& mod_id, bool enabled);
     void set_game_all_mods_enabled(size_t game_index, bool enabled);
 
+    // Marketplace / Registry
+    void refresh_marketplace();
+    void install_marketplace_mod(const RegistryModEntry& entry);
+    void cancel_marketplace_download();
+    void set_registry_settings(const std::string& url, const std::string& mirror);
+
     void launch_game(size_t index);
     void attach_pid(uint32_t pid);
     void stop_game();
@@ -136,6 +143,15 @@ public:
     std::wstring mods_dir;
     std::wstring data_dir;
     std::wstring config_path;
+    std::wstring registry_cache_path;
+
+    // Marketplace settings & state (guard with `mutex`)
+    std::string                        registry_url = kDefaultRegistryUrl;
+    std::string                        download_mirror;
+    RegistryIndex                      registry_index;
+    std::string                        registry_error;
+    bool                               registry_loaded = false;
+    std::string                        active_download_mod_id;
 
     // Shared UI-visible state (guard with `mutex`)
     std::mutex mutex;
@@ -174,20 +190,27 @@ public:
     size_t   scan_added_count() const { return bg_scan_added_.load(); }
     uint64_t games_version() const { return games_version_.load(); }
     void     bump_games_version() { games_version_.fetch_add(1); }
+    bool     is_registry_fetching() const { return registry_fetching_.load(); }
+    bool     is_registry_installing() const { return registry_installing_.load(); }
+    uint64_t download_bytes() const { return dl_bytes_.load(); }
+    uint64_t download_total() const { return dl_total_.load(); }
 
 private:
     struct BgJob {
-        enum class Kind { ScanFolder, BackfillMetadata };
+        enum class Kind { ScanFolder, BackfillMetadata, FetchRegistry, InstallRegistryMod };
         Kind                      kind = Kind::ScanFolder;
         uint64_t                  generation = 0;
         std::wstring              folder_path;
         std::vector<std::wstring> backfill_paths;
+        RegistryModEntry          registry_entry;
     };
 
     bool add_game_profile_preinspected(const std::wstring& exe_path, const PeFileInspection& info, bool select_profile);
     void bg_worker_loop();
     void run_folder_scan_job(const std::wstring& folder_path, uint64_t gen);
     void run_backfill_job(const std::vector<std::wstring>& paths, uint64_t gen);
+    void run_fetch_registry_job();
+    void run_install_registry_mod_job(const RegistryModEntry& entry);
     void clear_running_process_handle();
     void on_ipc_message(const nlohmann::json& msg);
     static nlohmann::json parse_user_value(const std::string& raw);
@@ -214,6 +237,12 @@ private:
     std::atomic<bool>             bg_scanning_{false};
     std::atomic<size_t>           bg_scan_checked_{0};
     std::atomic<size_t>           bg_scan_added_{0};
+
+    std::atomic<bool>             registry_fetching_{false};
+    std::atomic<bool>             registry_installing_{false};
+    std::atomic<uint64_t>         dl_bytes_{0};
+    std::atomic<uint64_t>         dl_total_{0};
+    std::atomic<bool>             dl_cancel_{false};
 };
 
 } // namespace gmml

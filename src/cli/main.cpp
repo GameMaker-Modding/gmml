@@ -2,12 +2,14 @@
 #include "common/mod_package.h"
 #include "common/pe_utils.h"
 #include "common/process_launcher.h"
+#include "common/registry.h"
 
 #include <nlohmann/json.hpp>
 
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -32,6 +35,9 @@ struct GlobalConfig {
     std::wstring bin_dir;
     std::wstring mods_dir;
     std::wstring data_dir;
+    std::wstring registry_cache_path;
+    std::string  registry_url = gmml::kDefaultRegistryUrl;
+    std::string  download_mirror;
 };
 
 struct ResolvedProject {
@@ -57,7 +63,9 @@ void print_usage() {
         "                           --force-presets     Overwrite existing files when copying presets\n"
         "  pack [path]            Package mod/ into a .gmmod archive\n"
         "                           -o, --out <file>    Output archive path (default: <repo>/dist/<id>-<ver>.gmmod)\n"
-        "  install <archive>      Install or upgrade a .gmmod / .zip package into <gmml>/mods/\n"
+        "  install <file|id>      Install or upgrade a local .gmmod/.zip OR a Marketplace mod by ID\n"
+        "  search [keyword]       Search available mods in the GMML Marketplace registry\n"
+        "  update [id]            Update installed mods from the GMML Marketplace registry\n"
         "  update-types [path]    Sync embedded gmml.d.ts into <repo>/types/gmml.d.ts\n"
         "  list                   List mods installed in <gmml>/mods/\n"
         "  run <game.exe>         Launch a GameMaker executable with GMML injected\n"
@@ -67,6 +75,8 @@ void print_usage() {
         "Global Options:\n"
         "  --mods-dir <dir>       Override target GMML mods directory\n"
         "  --data-dir <dir>       Override target GMML data directory\n"
+        "  --registry <url>       Override Marketplace registry index.json URL\n"
+        "  --mirror <prefix>      Optional GitHub download mirror prefix\n"
         "  -h, --help             Show this help message\n"
         "  -v, --version          Show CLI version\n",
         kCliVersion);
@@ -129,13 +139,17 @@ void strip_utf8_bom(std::string& s) {
     }
 }
 
-GlobalConfig resolve_global_config(const std::wstring& mods_override, const std::wstring& data_override) {
+GlobalConfig resolve_global_config(const std::wstring& mods_override,
+                                   const std::wstring& data_override,
+                                   const std::string& registry_override,
+                                   const std::string& mirror_override) {
     GlobalConfig cfg;
     cfg.bin_dir = gmml::get_module_directory(nullptr);
     const fs::path bin(cfg.bin_dir);
-    cfg.mods_dir = (bin / L"mods").wstring();
+    cfg.mods_dir            = (bin / L"mods").wstring();
+    cfg.registry_cache_path = (bin / L"registry_cache.json").wstring();
 
-    // Respect gmml_launcher.json mods_dir if configured next to gmml.exe.
+    // Respect gmml_launcher.json settings if configured next to gmml.exe.
     const fs::path launcher_cfg = bin / L"gmml_launcher.json";
     std::error_code ec;
     if (fs::is_regular_file(launcher_cfg, ec) && !ec) {
@@ -148,6 +162,13 @@ GlobalConfig resolve_global_config(const std::wstring& mods_override, const std:
                     cfg.mods_dir = cand;
                 }
             }
+            if (j.contains("registry_url") && j["registry_url"].is_string()) {
+                const std::string r = j["registry_url"].get<std::string>();
+                if (!r.empty()) cfg.registry_url = r;
+            }
+            if (j.contains("download_mirror") && j["download_mirror"].is_string()) {
+                cfg.download_mirror = j["download_mirror"].get<std::string>();
+            }
         } catch (...) {
         }
     }
@@ -158,6 +179,14 @@ GlobalConfig resolve_global_config(const std::wstring& mods_override, const std:
     cfg.data_dir = (fs::path(cfg.mods_dir).parent_path() / L"data").wstring();
     if (!data_override.empty()) {
         cfg.data_dir = fs::absolute(fs::path(data_override), ec).wstring();
+    }
+    if (!registry_override.empty()) {
+        cfg.registry_url = registry_override;
+        // Avoid overwriting the default Launcher registry cache on one-off --registry queries.
+        cfg.registry_cache_path.clear();
+    }
+    if (!mirror_override.empty()) {
+        cfg.download_mirror = mirror_override;
     }
     return cfg;
 }
@@ -524,12 +553,47 @@ int cmd_pack(const std::vector<std::wstring>& args) {
 
 int cmd_install(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
     if (args.size() != 1) {
-        std::fprintf(stderr, "Usage: gmml install <package.gmmod|.zip>\n");
+        std::fprintf(stderr, "Usage: gmml install <package.gmmod|.zip | mod_id>\n");
         return 1;
     }
+
     std::error_code ec;
-    const fs::path pkg = fs::absolute(fs::path(args[0]), ec);
-    auto res = gmml::install_mod_package(pkg.wstring(), cfg.mods_dir);
+    const fs::path raw_arg(args[0]);
+    const bool is_local = fs::is_regular_file(raw_arg, ec) || gmml::is_mod_package_extension(args[0]);
+
+    gmml::ModInstallResult res;
+    if (is_local) {
+        const fs::path pkg = fs::absolute(raw_arg, ec);
+        res = gmml::install_mod_package(pkg.wstring(), cfg.mods_dir);
+    } else {
+        const std::string target_id = gmml::wide_to_utf8(args[0]);
+        if (!gmml::is_safe_mod_id(target_id)) {
+            std::fprintf(stderr, "Error: '%s' is neither an existing file nor a valid mod ID\n", target_id.c_str());
+            return 1;
+        }
+        std::printf("Fetching marketplace registry...\n");
+        auto fetched = gmml::fetch_registry_index(cfg.registry_url, cfg.download_mirror, cfg.registry_cache_path);
+        if (!fetched.ok) {
+            std::fprintf(stderr, "Error: failed to fetch registry: %s\n", fetched.error.c_str());
+            return 1;
+        }
+        const gmml::RegistryModEntry* found = nullptr;
+        for (const auto& m : fetched.index.mods) {
+            if (m.id == target_id) {
+                found = &m;
+                break;
+            }
+        }
+        if (!found) {
+            std::fprintf(stderr, "Error: mod '%s' not found in marketplace registry (%zu mod(s) indexed)\n",
+                         target_id.c_str(), fetched.index.mods.size());
+            return 1;
+        }
+        std::printf("Downloading %s v%s (%s)...\n",
+                    found->id.c_str(), found->version.c_str(), format_bytes(found->size_bytes).c_str());
+        res = gmml::install_registry_mod(*found, cfg.mods_dir, cfg.download_mirror);
+    }
+
     if (!res.ok) {
         std::fprintf(stderr, "Error: %s\n", res.error.c_str());
         return 1;
@@ -750,6 +814,130 @@ int cmd_run(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
     return 0;
 }
 
+std::string to_lower_ascii_str(std::string s) {
+    for (char& c : s) {
+        if (static_cast<unsigned char>(c) < 128) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    return s;
+}
+
+int cmd_search(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
+    std::string query;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i > 0) query.push_back(' ');
+        query += gmml::wide_to_utf8(args[i]);
+    }
+    const std::string q = to_lower_ascii_str(query);
+
+    auto fetched = gmml::fetch_registry_index(cfg.registry_url, cfg.download_mirror, cfg.registry_cache_path);
+    if (!fetched.ok) {
+        std::fprintf(stderr, "Error: failed to fetch registry: %s\n", fetched.error.c_str());
+        return 1;
+    }
+
+    std::unordered_map<std::string, std::string> installed;
+    for (const auto& m : scan_installed_mods(cfg)) {
+        if (m.error.empty()) installed[m.id] = m.version;
+    }
+
+    std::vector<const gmml::RegistryModEntry*> matches;
+    for (const auto& m : fetched.index.mods) {
+        if (!q.empty()) {
+            bool ok = to_lower_ascii_str(m.id).find(q) != std::string::npos ||
+                      to_lower_ascii_str(m.name).find(q) != std::string::npos ||
+                      to_lower_ascii_str(m.author).find(q) != std::string::npos ||
+                      to_lower_ascii_str(m.description).find(q) != std::string::npos;
+            if (!ok) {
+                for (const auto& t : m.tags) {
+                    if (to_lower_ascii_str(t).find(q) != std::string::npos) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            if (!ok) continue;
+        }
+        matches.push_back(&m);
+    }
+
+    if (matches.empty()) {
+        std::printf("No matching mods found in registry.\n");
+        return 0;
+    }
+
+    std::printf("%-18s %-10s %-12s %-22s %s\n", "ID", "VERSION", "STATUS", "NAME", "DESCRIPTION");
+    std::printf("%-18s %-10s %-12s %-22s %s\n", "------------------", "----------", "------------", "----------------------", "-----------");
+    for (const auto* m : matches) {
+        std::string status = "-";
+        if (auto it = installed.find(m->id); it != installed.end()) {
+            status = (gmml::compare_semver(m->version, it->second) > 0) ? "update" : "installed";
+        }
+        std::string desc = m->description;
+        if (desc.size() > 54) desc = desc.substr(0, 51) + "...";
+        std::printf("%-18s %-10s %-12s %-22s %s\n",
+                    m->id.c_str(), m->version.c_str(), status.c_str(), m->name.c_str(), desc.c_str());
+    }
+    return 0;
+}
+
+int cmd_update(const GlobalConfig& cfg, const std::vector<std::wstring>& args) {
+    if (args.size() > 1) {
+        std::fprintf(stderr, "Usage: gmml update [mod_id]\n");
+        return 1;
+    }
+    const std::string only_id = args.empty() ? std::string() : gmml::wide_to_utf8(args[0]);
+
+    auto fetched = gmml::fetch_registry_index(cfg.registry_url, cfg.download_mirror, cfg.registry_cache_path);
+    if (!fetched.ok) {
+        std::fprintf(stderr, "Error: failed to fetch registry: %s\n", fetched.error.c_str());
+        return 1;
+    }
+
+    std::unordered_map<std::string, const gmml::RegistryModEntry*> by_id;
+    for (const auto& m : fetched.index.mods) {
+        by_id[m.id] = &m;
+    }
+
+    auto installed = scan_installed_mods(cfg);
+    size_t updated = 0;
+    size_t checked = 0;
+    for (const auto& loc : installed) {
+        if (!loc.error.empty()) continue;
+        if (!only_id.empty() && loc.id != only_id) continue;
+        auto it = by_id.find(loc.id);
+        if (it == by_id.end()) continue;
+        ++checked;
+
+        const auto* rem = it->second;
+        if (gmml::compare_semver(rem->version, loc.version) <= 0) {
+            if (!only_id.empty()) {
+                std::printf("%s is already up to date (v%s).\n", loc.id.c_str(), loc.version.c_str());
+            }
+            continue;
+        }
+
+        std::printf("Updating %s (v%s -> v%s)...\n", loc.id.c_str(), loc.version.c_str(), rem->version.c_str());
+        auto res = gmml::install_registry_mod(*rem, cfg.mods_dir, cfg.download_mirror);
+        if (!res.ok) {
+            std::fprintf(stderr, "Error updating %s: %s\n", loc.id.c_str(), res.error.c_str());
+            return 1;
+        }
+        std::printf("Updated %s v%s (%zu files)\n", res.mod_id.c_str(), res.version.c_str(), res.files_installed);
+        ++updated;
+    }
+
+    if (!only_id.empty() && checked == 0) {
+        std::fprintf(stderr, "Error: mod '%s' is not installed or not present in registry\n", only_id.c_str());
+        return 1;
+    }
+    if (updated == 0 && only_id.empty()) {
+        std::printf("All installed marketplace mods are up to date.\n");
+    }
+    return 0;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -758,6 +946,8 @@ int wmain(int argc, wchar_t** argv) {
 
     std::wstring mods_override;
     std::wstring data_override;
+    std::string  registry_override;
+    std::string  mirror_override;
     std::wstring command;
     std::vector<std::wstring> cmd_args;
 
@@ -781,6 +971,14 @@ int wmain(int argc, wchar_t** argv) {
             data_override = argv[++i];
             continue;
         }
+        if (a == L"--registry" && i + 1 < argc) {
+            registry_override = gmml::wide_to_utf8(argv[++i]);
+            continue;
+        }
+        if (a == L"--mirror" && i + 1 < argc) {
+            mirror_override = gmml::wide_to_utf8(argv[++i]);
+            continue;
+        }
         if (command.empty()) {
             if (a == L"-h" || a == L"--help") {
                 print_usage();
@@ -801,12 +999,14 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
-    const GlobalConfig cfg = resolve_global_config(mods_override, data_override);
+    const GlobalConfig cfg = resolve_global_config(mods_override, data_override, registry_override, mirror_override);
 
     if (command == L"new")          return cmd_new(cmd_args);
     if (command == L"deploy")       return cmd_deploy(cfg, cmd_args);
     if (command == L"pack")         return cmd_pack(cmd_args);
     if (command == L"install")      return cmd_install(cfg, cmd_args);
+    if (command == L"search")       return cmd_search(cfg, cmd_args);
+    if (command == L"update")       return cmd_update(cfg, cmd_args);
     if (command == L"update-types") return cmd_update_types(cmd_args);
     if (command == L"list")         return cmd_list(cfg);
     if (command == L"run")          return cmd_run(cfg, cmd_args);

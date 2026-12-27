@@ -225,16 +225,22 @@ if(GMML_IS_X64)
     enable_language(RC)
 
     add_library(gmml_host STATIC
+        src/common/http_client.cpp
+        src/common/http_client.h
         src/common/mod_package.cpp
         src/common/mod_package.h
         src/common/process_launcher.cpp
         src/common/process_launcher.h
+        src/common/registry.cpp
+        src/common/registry.h
     )
     target_include_directories(gmml_host PUBLIC "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(gmml_host PUBLIC
         gmml_common
         miniz
         cabinet
+        winhttp
+        bcrypt
     )
     if(MSVC)
         target_compile_options(gmml_host PRIVATE /W4 /permissive-)

@@ -114,6 +114,7 @@ void UiMain::build_default_dock_layout(unsigned int dockspace_id, float width, f
 
     ImGui::DockBuilderDockWindow("Game Library", dock_left);
     ImGui::DockBuilderDockWindow("Mods", dock_main);
+    ImGui::DockBuilderDockWindow("Marketplace", dock_main);
     ImGui::DockBuilderDockWindow("Live Inspector", dock_main);
     ImGui::DockBuilderDockWindow("Console & REPL", dock_bottom);
     ImGui::DockBuilderFinish(dockspace_id);
@@ -160,15 +161,17 @@ void UiMain::render() {
         if (ImGui::BeginMenu("View")) {
             ImGui::MenuItem("Game Library", nullptr, &show_library_);
             ImGui::MenuItem("Mods", nullptr, &show_mods_);
+            ImGui::MenuItem("Marketplace", nullptr, &show_marketplace_);
             ImGui::MenuItem("Live Inspector", nullptr, &show_inspector_);
             ImGui::MenuItem("Console & REPL", nullptr, &show_console_);
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Layout")) {
-                show_library_   = true;
-                show_mods_      = true;
-                show_inspector_ = true;
-                show_console_   = true;
-                reset_layout_   = true;
+                show_library_     = true;
+                show_mods_        = true;
+                show_marketplace_ = true;
+                show_inspector_   = true;
+                show_console_     = true;
+                reset_layout_     = true;
             }
             ImGui::EndMenu();
         }
@@ -207,6 +210,13 @@ void UiMain::render() {
     if (show_mods_) {
         if (ImGui::Begin("Mods", &show_mods_)) {
             render_mods_tab();
+        }
+        ImGui::End();
+    }
+
+    if (show_marketplace_) {
+        if (ImGui::Begin("Marketplace", &show_marketplace_)) {
+            render_marketplace_tab();
         }
         ImGui::End();
     }
@@ -1132,6 +1142,258 @@ void UiMain::render_console_tab() {
         ImGui::SetKeyboardFocusHere(-1);
     }
     ImGui::EndDisabled();
+}
+
+void UiMain::render_marketplace_tab() {
+    if (!market_auto_fetched_) {
+        market_auto_fetched_ = true;
+        state_.refresh_marketplace();
+    }
+
+    const bool fetching   = state_.is_registry_fetching();
+    const bool installing = state_.is_registry_installing();
+
+    // Top toolbar: Refresh, Search, Status Filter, Settings
+    ImGui::BeginDisabled(fetching);
+    if (ImGui::Button(fetching ? "Refreshing..." : "Refresh")) {
+        state_.refresh_marketplace();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::InputTextWithHint("##market_search", "Search name, id, author, tag...", market_filter_, sizeof(market_filter_));
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(120.0f);
+    static constexpr const char* kFilterLabels[] = {"All", "Updates", "Installed", "Not Installed"};
+    ImGui::Combo("##market_status", &market_status_filter_, kFilterLabels, IM_ARRAYSIZE(kFilterLabels));
+
+    ImGui::SameLine();
+    if (ImGui::Button("Source...")) {
+        std::lock_guard lock(state_.mutex);
+        std::snprintf(market_url_buf_, sizeof(market_url_buf_), "%s", state_.registry_url.c_str());
+        std::snprintf(market_mirror_buf_, sizeof(market_mirror_buf_), "%s", state_.download_mirror.c_str());
+        ImGui::OpenPopup("MarketplaceSourcePopup");
+    }
+
+    if (ImGui::BeginPopup("MarketplaceSourcePopup")) {
+        ImGui::TextUnformatted("Marketplace Registry Settings");
+        ImGui::Separator();
+        ImGui::TextDisabled("Registry Index URL:");
+        ImGui::SetNextItemWidth(420.0f);
+        ImGui::InputText("##reg_url", market_url_buf_, sizeof(market_url_buf_));
+        ImGui::TextDisabled("Optional GitHub Mirror Prefix (e.g. https://gh-proxy.com/ , leave empty for direct):");
+        ImGui::SetNextItemWidth(420.0f);
+        ImGui::InputText("##reg_mirror", market_mirror_buf_, sizeof(market_mirror_buf_));
+        ImGui::Spacing();
+        if (ImGui::Button("Save & Refresh")) {
+            state_.set_registry_settings(market_url_buf_, market_mirror_buf_);
+            state_.refresh_marketplace();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Default")) {
+            std::snprintf(market_url_buf_, sizeof(market_url_buf_), "%s", kDefaultRegistryUrl);
+            market_mirror_buf_[0] = '\0';
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // Snapshot registry & installed mods under lock
+    RegistryIndex index_copy;
+    std::string reg_error;
+    bool reg_loaded = false;
+    std::string active_dl_id;
+    std::unordered_map<std::string, std::string> installed_versions;
+    {
+        std::lock_guard lock(state_.mutex);
+        index_copy   = state_.registry_index;
+        reg_error    = state_.registry_error;
+        reg_loaded   = state_.registry_loaded;
+        active_dl_id = state_.active_download_mod_id;
+        for (const auto& lm : state_.local_mods) {
+            if (lm.error.empty()) {
+                installed_versions[lm.id] = lm.version;
+            }
+        }
+    }
+
+    // Status & active download progress strip
+    if (installing) {
+        const uint64_t got   = state_.download_bytes();
+        const uint64_t total = state_.download_total();
+        const float frac = (total > 0) ? std::min(1.0f, static_cast<float>(got) / static_cast<float>(total)) : 0.0f;
+        char overlay[128];
+        if (total > 0) {
+            std::snprintf(overlay, sizeof(overlay), "Downloading %s: %.1f / %.1f KB",
+                          active_dl_id.c_str(), static_cast<double>(got) / 1024.0, static_cast<double>(total) / 1024.0);
+        } else {
+            std::snprintf(overlay, sizeof(overlay), "Downloading %s: %.1f KB...",
+                          active_dl_id.c_str(), static_cast<double>(got) / 1024.0);
+        }
+        ImGui::ProgressBar(frac, ImVec2(-90.0f, 0.0f), overlay);
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(-1.0f, 0.0f))) {
+            state_.cancel_marketplace_download();
+        }
+    } else if (!reg_error.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "Error: %s", reg_error.c_str());
+    } else if (reg_loaded) {
+        ImGui::TextDisabled("%zu mod(s) available | Updated: %s",
+                            index_copy.mods.size(),
+                            index_copy.generated_at.empty() ? "cached" : index_copy.generated_at.c_str());
+    } else if (fetching) {
+        ImGui::TextDisabled("Connecting to registry...");
+    }
+
+    ImGui::Separator();
+
+    // Case-insensitive search helper
+    auto to_lower_ascii = [](std::string s) {
+        for (char& c : s) {
+            if (static_cast<unsigned char>(c) < 128) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+        }
+        return s;
+    };
+    const std::string q = to_lower_ascii(market_filter_);
+
+    RegistryModEntry want_install;
+    bool trigger_install = false;
+    std::string want_open_url;
+
+    ImGui::BeginChild("MarketplaceList", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+    if (index_copy.mods.empty()) {
+        if (!fetching) {
+            ImGui::TextDisabled("No mods in registry index yet. Click 'Refresh' or configure a registry URL in 'Source...'.");
+        }
+    } else {
+        size_t shown = 0;
+        for (const auto& m : index_copy.mods) {
+            auto it_inst = installed_versions.find(m.id);
+            const bool is_installed = (it_inst != installed_versions.end());
+            const bool has_update   = is_installed && (compare_semver(m.version, it_inst->second) > 0);
+
+            if (market_status_filter_ == 1 && !has_update) continue;
+            if (market_status_filter_ == 2 && !is_installed) continue;
+            if (market_status_filter_ == 3 && is_installed) continue;
+
+            if (!q.empty()) {
+                bool matched = to_lower_ascii(m.name).find(q) != std::string::npos ||
+                               to_lower_ascii(m.id).find(q) != std::string::npos ||
+                               to_lower_ascii(m.author).find(q) != std::string::npos ||
+                               to_lower_ascii(m.description).find(q) != std::string::npos;
+                if (!matched) {
+                    for (const auto& t : m.tags) {
+                        if (to_lower_ascii(t).find(q) != std::string::npos) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched) continue;
+            }
+
+            ++shown;
+            ImGui::PushID(m.id.c_str());
+            ImGui::BeginChild("Card", ImVec2(0.0f, 0.0f),
+                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+
+            // Title + Version + Author + Action buttons on top line
+            ImGui::Text("%s", m.name.c_str());
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", m.id.c_str());
+            ImGui::SameLine();
+            if (has_update) {
+                ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.25f, 1.0f), "v%s -> v%s",
+                                   it_inst->second.c_str(), m.version.c_str());
+            } else {
+                ImGui::TextColored(ImVec4(0.55f, 0.80f, 1.0f, 1.0f), "v%s", m.version.c_str());
+            }
+            if (!m.author.empty()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("by %s", m.author.c_str());
+            }
+            if (m.size_bytes > 0) {
+                ImGui::SameLine();
+                if (m.size_bytes >= 1024ULL * 1024ULL) {
+                    ImGui::TextDisabled("| %.2f MB", static_cast<double>(m.size_bytes) / (1024.0 * 1024.0));
+                } else {
+                    ImGui::TextDisabled("| %.1f KB", static_cast<double>(m.size_bytes) / 1024.0);
+                }
+            }
+
+            if (!m.description.empty()) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(m.description.c_str());
+                ImGui::PopTextWrapPos();
+            }
+
+            // Tags + Action buttons
+            if (!m.tags.empty()) {
+                std::string tags_str;
+                for (size_t ti = 0; ti < m.tags.size(); ++ti) {
+                    if (ti > 0) tags_str += "  ";
+                    tags_str += "#" + m.tags[ti];
+                }
+                ImGui::TextColored(ImVec4(0.58f, 0.68f, 0.82f, 1.0f), "%s", tags_str.c_str());
+            }
+
+            const bool this_downloading = installing && active_dl_id == m.id;
+            ImGui::BeginDisabled(installing);
+            if (this_downloading) {
+                ImGui::SmallButton("Downloading...");
+            } else if (has_update) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.62f, 0.35f, 1.0f));
+                if (ImGui::SmallButton("Update")) {
+                    want_install    = m;
+                    trigger_install = true;
+                }
+                ImGui::PopStyleColor(2);
+            } else if (!is_installed) {
+                if (ImGui::SmallButton("Install")) {
+                    want_install    = m;
+                    trigger_install = true;
+                }
+            } else {
+                ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.50f, 1.0f), "Installed");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Reinstall")) {
+                    want_install    = m;
+                    trigger_install = true;
+                }
+            }
+            ImGui::EndDisabled();
+
+            if (!m.homepage.empty()) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("GitHub")) {
+                    want_open_url = m.homepage;
+                }
+            }
+
+            ImGui::EndChild();
+            ImGui::PopID();
+        }
+        if (shown == 0) {
+            ImGui::TextDisabled("No mods match the current search/filter.");
+        }
+    }
+    ImGui::EndChild();
+
+    if (trigger_install) {
+        state_.install_marketplace_mod(want_install);
+    }
+    if (!want_open_url.empty()) {
+        ShellExecuteW(owner_hwnd_, L"open", utf8_to_wide(want_open_url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
 }
 
 } // namespace gmml
