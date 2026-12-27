@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>GMML Launcher</title>
+  <defs>
+    <linearGradient id="tile" x2=".35" y2="1">
+      <stop stop-color="#263638"/>
+      <stop offset="1" stop-color="#091016"/>
+    </linearGradient>
+    <linearGradient id="band" gradientUnits="userSpaceOnUse" x1="80" y1="57" x2="178" y2="199">
+      <stop stop-color="#c1fc56"/>
+      <stop offset=".5" stop-color="#90df3f"/>
+      <stop offset="1" stop-color="#38c784"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#tile)" stroke="#354648" stroke-width="2"/>
+  <g fill="url(#band)">
+    <path d="M17 48H39Q45 48 48 54L56 68 39 98Z"/>
+    <path d="M239 208H217Q211 208 208 202L200 188 217 158Z"/>
+    <path d="M30 128 75 50Q79 43 87 43H139L122 72H97L65 128 97 184H119L102 213H87Q79 213 75 206Z"/>
+    <path d="M226 128 181 206Q177 213 169 213H117L134 184H159L191 128 159 72H137L154 43H169Q177 43 181 50Z"/>
+  </g>
+  <path transform="translate(128 128) scale(.91) translate(-132 -124)" fill="#e2ffae" d="M95 103Q95 97 101 97H117C122 97 115 90 115 85A13 13 0 1 1 141 85C141 90 134 97 139 97H151Q157 97 157 103V117C157 122 164 115 169 115A13 13 0 1 1 169 141C164 141 157 134 157 139V158Q157 164 151 164H139C134 164 141 157 141 152A13 13 0 1 0 115 152C115 157 122 164 117 164H101Q95 164 95 158V139C95 134 102 141 107 141A13 13 0 1 0 107 115C102 115 95 122 95 117Z"/>
+</svg>

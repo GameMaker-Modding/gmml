@@ -1,0 +1,39 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace gmml {
+
+struct ModInstallResult {
+    bool        ok = false;
+    bool        upgraded = false;
+    std::string mod_id;
+    std::string mod_name;
+    std::string version;
+    std::string previous_version;
+    size_t      files_installed = 0;
+    std::string error;
+};
+
+struct ModPackResult {
+    bool        ok = false;
+    std::string mod_id;
+    std::string version;
+    size_t      files_packed = 0;
+    uint64_t    archive_bytes = 0;
+    std::string error;
+};
+
+// Returns true if the path ends with .gmmod or .zip (case-insensitive).
+bool is_mod_package_extension(const std::wstring& path);
+
+// Validate and install (or upgrade while preserving data/) a .gmmod or .zip package into <mods_dir>/<id>/.
+ModInstallResult install_mod_package(const std::wstring& archive_path,
+                                     const std::wstring& mods_dir);
+
+// Pack an installed mod directory into a .gmmod (ZIP) archive, excluding user data/ and junk files.
+ModPackResult pack_mod_directory(const std::wstring& mod_dir,
+                                 const std::wstring& output_path);
+
+} // namespace gmml

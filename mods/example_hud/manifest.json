@@ -1,0 +1,7 @@
+{
+  "id": "example_hud",
+  "name": "Example HUD & Death Counter",
+  "version": "0.1.0",
+  "author": "GMML",
+  "entry": "main.js"
+}

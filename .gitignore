@@ -1,0 +1,17 @@
+analysis/
+build/
+build-x86/
+build-x64/
+out/
+.vs/
+*.user
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+*.log
+gmml_launcher.ini
+gmml_launcher.json
+imgui.ini
+mods/*/data/
