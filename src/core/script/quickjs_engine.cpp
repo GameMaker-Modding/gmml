@@ -1833,6 +1833,7 @@ void QuickJsEngine::cleanup_asset_bridge() {
 }
 
 std::string QuickJsEngine::resolve_asset_for_engine(const std::filesystem::path& src_path,
+                                                    const std::filesystem::path& rel_from_root,
                                                     const std::wstring& host_root_dir,
                                                     const wchar_t* junction_name,
                                                     const wchar_t* cache_name,
@@ -1873,7 +1874,6 @@ std::string QuickJsEngine::resolve_asset_for_engine(const std::filesystem::path&
     std::error_code ec;
     const std::filesystem::path host_root = std::filesystem::weakly_canonical(host_root_dir, ec);
     const std::filesystem::path abs_src   = std::filesystem::weakly_canonical(src_path, ec);
-    const std::filesystem::path rel_from_root = std::filesystem::relative(abs_src, host_root, ec);
     if (ec || rel_from_root.empty() || rel_from_root.wstring().rfind(L"..", 0) == 0) {
         return wide_to_utf8(src_path.wstring());
     }
@@ -1932,17 +1932,24 @@ JSValue QuickJsEngine::js_fs_asset_path(JSContext* ctx, JSValueConst, int argc, 
     const char* rel = JS_ToCString(ctx, argv[0]);
     if (!rel) return JS_NULL;
 
-    const std::wstring base_dir = !self->active_mod_dir_.empty()
-                                      ? self->active_mod_dir_
-                                      : CoreApp::instance().mods_dir();
+    const bool has_mod = !self->active_mod_dir_.empty();
+    const std::wstring base_dir = has_mod ? self->active_mod_dir_ : CoreApp::instance().mods_dir();
     std::filesystem::path src;
     std::error_code ec;
     const bool ok = resolve_sandbox_path(base_dir, rel, src) && std::filesystem::exists(src, ec) && !ec;
     JS_FreeCString(ctx, rel);
     if (!ok) return JS_NULL;
 
+    // Build virtual relative path `<mod_id>/<rel_within_mod>` so dev mods linked via NTFS junction work seamlessly.
+    const std::filesystem::path base_canon = std::filesystem::weakly_canonical(base_dir, ec);
+    const std::filesystem::path rel_within = std::filesystem::relative(src, base_canon, ec);
+    const std::filesystem::path rel_from_root =
+        (has_mod && !self->active_mod_id_.empty())
+            ? (std::filesystem::path(utf8_to_wide(self->active_mod_id_)) / rel_within)
+            : rel_within;
+
     const std::string resolved = self->resolve_asset_for_engine(
-        src, CoreApp::instance().mods_dir(), L"_gmml_mods", L"_gmml_cache_mods", self->mods_bridge_);
+        src, rel_from_root, CoreApp::instance().mods_dir(), L"_gmml_mods", L"_gmml_cache_mods", self->mods_bridge_);
     return JS_NewStringLen(ctx, resolved.c_str(), resolved.size());
 }
 
@@ -1959,8 +1966,13 @@ JSValue QuickJsEngine::js_fs_data_asset_path(JSContext* ctx, JSValueConst, int a
     JS_FreeCString(ctx, rel);
     if (!ok) return JS_NULL;
 
+    const std::filesystem::path base_canon = std::filesystem::weakly_canonical(self->active_data_dir_, ec);
+    const std::filesystem::path rel_within = std::filesystem::relative(src, base_canon, ec);
+    const std::filesystem::path rel_from_root =
+        std::filesystem::path(utf8_to_wide(self->active_mod_id_)) / rel_within;
+
     const std::string resolved = self->resolve_asset_for_engine(
-        src, CoreApp::instance().data_dir(), L"_gmml_data", L"_gmml_cache_data", self->data_bridge_);
+        src, rel_from_root, CoreApp::instance().data_dir(), L"_gmml_data", L"_gmml_cache_data", self->data_bridge_);
     return JS_NewStringLen(ctx, resolved.c_str(), resolved.size());
 }
 

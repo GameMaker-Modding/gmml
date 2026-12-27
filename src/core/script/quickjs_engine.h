@@ -98,6 +98,7 @@ private:
     };
 
     std::string resolve_asset_for_engine(const std::filesystem::path& src_path,
+                                         const std::filesystem::path& rel_from_root,
                                          const std::wstring& host_root_dir,
                                          const wchar_t* junction_name,
                                          const wchar_t* cache_name,

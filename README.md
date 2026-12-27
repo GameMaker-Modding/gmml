@@ -66,6 +66,30 @@ gm.hook_draw_gui(() => {
 
 Mods can be packaged into `.gmmod` archives directly from the launcher and installed by dropping `.gmmod` / `.zip` files onto the launcher window.
 
+### Recommended Mod Repository Layout
+
+For standalone mod projects, keep shippable mod files inside a dedicated `mod/` subdirectory so development files (`README.md`, `presets/`, `types/`, `analysis/`, `dist/`) never leak into `.gmmod` packages:
+
+```text
+my-mod/
+├── mod/               # Pure runtime & packable mod root (1:1 with mods/<id>/ and .gmmod)
+│   ├── manifest.json
+│   ├── main.js
+│   └── ...
+├── presets/           # Optional external user configs/packs (distributed separately for data/<id>/)
+├── types/
+│   └── gmml.d.ts      # Copy of docs/gmml.d.ts for standalone IDE IntelliSense
+├── jsconfig.json      # Includes mod/**/*.js and types/**/*.d.ts
+├── dist/              # (gitignored) Built .gmmod release archives
+└── README.md
+```
+
+During development, link `mod/` directly into GMML's runtime `mods/` directory with a zero-copy NTFS junction (no manual file copying needed; edits take effect on next game launch, and the launcher's **Pack** button exports a clean `.gmmod` directly from `mod/`):
+
+```powershell
+New-Item -ItemType Junction -Path "<gmml-bin>\mods\<mod_id>" -Target "<my-mod>\mod"
+```
+
 ## Building from Source
 
 ### Requirements
