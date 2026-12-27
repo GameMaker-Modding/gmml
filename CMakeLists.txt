@@ -212,10 +212,27 @@ if(NOT GMML_IS_X64)
 endif()
 
 # ============================================================================
-# ImGui Desktop Launcher (built only in x64 pass -> gmml_launcher.exe)
+# x64 Host Support, ImGui Launcher (gmml_launcher.exe), and CLI (gmml.exe)
 # ============================================================================
 if(GMML_IS_X64)
     enable_language(RC)
+
+    add_library(gmml_host STATIC
+        src/common/mod_package.cpp
+        src/common/mod_package.h
+        src/common/process_launcher.cpp
+        src/common/process_launcher.h
+    )
+    target_include_directories(gmml_host PUBLIC "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(gmml_host PUBLIC
+        gmml_common
+        miniz
+        cabinet
+    )
+    if(MSVC)
+        target_compile_options(gmml_host PRIVATE /W4 /permissive-)
+    endif()
+
     add_executable(gmml_launcher WIN32
         src/launcher/gmml.rc
         src/launcher/main.cpp
@@ -223,10 +240,6 @@ if(GMML_IS_X64)
         src/launcher/app_window.h
         src/launcher/icon_cache.cpp
         src/launcher/icon_cache.h
-        src/launcher/mod_package.cpp
-        src/launcher/mod_package.h
-        src/launcher/process_launcher.cpp
-        src/launcher/process_launcher.h
         src/launcher/launcher_state.cpp
         src/launcher/launcher_state.h
         src/launcher/ui_main.cpp
@@ -234,15 +247,34 @@ if(GMML_IS_X64)
     )
     target_include_directories(gmml_launcher PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(gmml_launcher PRIVATE
-        gmml_common
+        gmml_host
         imgui
-        miniz
-        cabinet
         comdlg32
         ole32
         shell32
     )
     if(MSVC)
         target_compile_options(gmml_launcher PRIVATE /W4 /permissive-)
+    endif()
+
+    set_source_files_properties(src/cli/gmml_cli.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/docs/gmml.d.ts"
+    )
+    add_executable(gmml_cli
+        src/cli/gmml_cli.rc
+        src/cli/main.cpp
+    )
+    set_target_properties(gmml_cli PROPERTIES
+        OUTPUT_NAME "gmml"
+    )
+    target_include_directories(gmml_cli PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/src"
+    )
+    target_link_libraries(gmml_cli PRIVATE
+        gmml_host
+    )
+    if(MSVC)
+        target_compile_options(gmml_cli PRIVATE /W4 /permissive-)
     endif()
 endif()

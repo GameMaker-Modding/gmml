@@ -1,4 +1,4 @@
-#include "launcher/mod_package.h"
+#include "common/mod_package.h"
 
 #include "common/log.h"
 
@@ -41,27 +41,6 @@ bool equals_ascii_ci(std::string_view a, std::string_view b) {
         if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
         if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
         if (ca != cb) return false;
-    }
-    return true;
-}
-
-bool is_safe_mod_id(std::string_view id) {
-    if (id.empty() || id.size() > 64) return false;
-    const unsigned char first = static_cast<unsigned char>(id.front());
-    if (!(std::isalnum(first) || first == '_')) return false;
-    for (char c : id) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        if (!(std::isalnum(u) || u == '_' || u == '-')) return false;
-    }
-
-    const std::string low = ascii_lower(id);
-    static constexpr const char* kReserved[] = {
-        "con", "prn", "aux", "nul",
-        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-    };
-    for (const char* r : kReserved) {
-        if (low == r) return false;
     }
     return true;
 }
@@ -204,6 +183,27 @@ struct TempDirGuard {
 };
 
 } // namespace
+
+bool is_safe_mod_id(std::string_view id) {
+    if (id.empty() || id.size() > 64) return false;
+    const unsigned char first = static_cast<unsigned char>(id.front());
+    if (!(std::isalnum(first) || first == '_')) return false;
+    for (char c : id) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (!(std::isalnum(u) || u == '_' || u == '-')) return false;
+    }
+
+    const std::string low = ascii_lower(id);
+    static constexpr const char* kReserved[] = {
+        "con", "prn", "aux", "nul",
+        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    };
+    for (const char* r : kReserved) {
+        if (low == r) return false;
+    }
+    return true;
+}
 
 bool is_mod_package_extension(const std::wstring& path) {
     std::wstring ext = std::filesystem::path(path).extension().wstring();
@@ -409,7 +409,7 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
     }
 
     const std::filesystem::path target_dir = mods_root_canon / utf8_to_wide(mod_id);
-    if (!is_path_within_dir(std::filesystem::weakly_canonical(target_dir, ec), mods_root_canon)) {
+    if (!is_path_within_dir(target_dir.lexically_normal(), mods_root_canon)) {
         res.error = "Resolved mod directory escapes mods root";
         return res;
     }
@@ -457,7 +457,23 @@ ModInstallResult install_mod_package(const std::wstring& archive_path,
     }
 
     // Commit staged files into target_dir (atomic swap on upgrade; user data lives separately in data/<id>/).
-    if (std::filesystem::exists(target_dir, ec) && !ec) {
+    const DWORD target_attrs = GetFileAttributesW(target_dir.c_str());
+    const bool target_is_reparse =
+        (target_attrs != INVALID_FILE_ATTRIBUTES) && ((target_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0);
+
+    if (target_is_reparse) {
+        res.upgraded = true;
+        if (!RemoveDirectoryW(target_dir.c_str())) {
+            res.error = "Failed to remove existing directory junction at target mod folder";
+            return res;
+        }
+        std::filesystem::rename(staging.dir, target_dir, ec);
+        if (ec) {
+            res.error = "Failed to finalize mod installation: " + ec.message();
+            return res;
+        }
+        staging.armed = false;
+    } else if (std::filesystem::exists(target_dir, ec) && !ec) {
         res.upgraded = true;
         // Read previous version for friendly logging (best-effort).
         const auto old_manifest = target_dir / L"manifest.json";
@@ -647,6 +663,215 @@ ModPackResult pack_mod_directory(const std::wstring& mod_dir,
     res.version       = version;
     res.files_packed  = packed;
     res.archive_bytes = static_cast<uint64_t>(out_size);
+    return res;
+}
+
+ModInstallResult deploy_mod_directory(const std::wstring& mod_dir,
+                                      const std::wstring& mods_dir) {
+    ModInstallResult res;
+
+    if (mods_dir.empty()) {
+        res.error = "Mods directory is not configured";
+        return res;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path src_root(mod_dir);
+    if (!std::filesystem::is_directory(src_root, ec) || ec) {
+        res.error = "Mod directory does not exist: " + wide_to_utf8(mod_dir);
+        return res;
+    }
+
+    const auto manifest_path = src_root / L"manifest.json";
+    if (!std::filesystem::is_regular_file(manifest_path, ec) || ec) {
+        res.error = "Mod directory is missing manifest.json";
+        return res;
+    }
+
+    std::string manifest_raw;
+    {
+        std::vector<uint8_t> mbytes;
+        if (!read_file_bytes(manifest_path, 4 * 1024 * 1024, mbytes, res.error)) {
+            return res;
+        }
+        manifest_raw.assign(reinterpret_cast<const char*>(mbytes.data()), mbytes.size());
+        strip_utf8_bom(manifest_raw);
+    }
+
+    nlohmann::json manifest_json;
+    try {
+        manifest_json = nlohmann::json::parse(manifest_raw);
+    } catch (const std::exception& ex) {
+        res.error = std::string("Invalid manifest.json: ") + ex.what();
+        return res;
+    }
+    if (!manifest_json.is_object()) {
+        res.error = "Invalid manifest.json: root must be a JSON object";
+        return res;
+    }
+
+    const std::string fallback_id = wide_to_utf8(src_root.filename().wstring());
+    const std::string mod_id      = manifest_json.value("id", fallback_id);
+    if (!is_safe_mod_id(mod_id)) {
+        res.error = "Invalid mod id in manifest.json: " + mod_id;
+        return res;
+    }
+    const std::string mod_name   = manifest_json.value("name", mod_id);
+    const std::string version    = manifest_json.value("version", "0.1.0");
+    const std::string entry_file = manifest_json.value("entry", "main.js");
+    std::string entry_norm;
+    if (!normalize_zip_rel_path(entry_file, entry_norm) ||
+        !std::filesystem::is_regular_file(src_root / utf8_to_wide(entry_norm), ec)) {
+        res.error = "Entry script '" + entry_file + "' does not exist in mod directory";
+        return res;
+    }
+
+    const std::filesystem::path mods_root_path(mods_dir);
+    std::filesystem::create_directories(mods_root_path, ec);
+    const std::filesystem::path mods_root_canon = std::filesystem::weakly_canonical(mods_root_path, ec);
+    if (ec) {
+        res.error = "Cannot access mods directory";
+        return res;
+    }
+
+    const std::filesystem::path target_dir = mods_root_canon / utf8_to_wide(mod_id);
+    if (!is_path_within_dir(target_dir.lexically_normal(), mods_root_canon)) {
+        res.error = "Resolved mod directory escapes mods root";
+        return res;
+    }
+
+    const DWORD target_attrs = GetFileAttributesW(target_dir.c_str());
+    const bool target_is_reparse =
+        (target_attrs != INVALID_FILE_ATTRIBUTES) && ((target_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0);
+
+    // Guard against deploying a non-reparse directory onto itself.
+    if (!target_is_reparse && std::filesystem::exists(target_dir, ec)) {
+        const auto src_canon = std::filesystem::weakly_canonical(src_root, ec);
+        const auto dst_canon = std::filesystem::weakly_canonical(target_dir, ec);
+        if (!ec && src_canon == dst_canon) {
+            res.error = "Source directory is already the target mods/" + mod_id + " directory";
+            return res;
+        }
+    }
+
+    // Stage clean copy first so interrupted deploys never corrupt an installed mod.
+    TempDirGuard staging;
+    staging.dir = mods_root_canon / (L".gmml_stage_" + utf8_to_wide(mod_id) + L"_" + std::to_wstring(GetTickCount64()));
+    std::filesystem::create_directories(staging.dir, ec);
+    if (ec) {
+        res.error = "Failed to create staging directory";
+        return res;
+    }
+    staging.armed = true;
+
+    size_t copied = 0;
+    std::filesystem::recursive_directory_iterator it(
+        src_root, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+
+    while (!ec && it != end) {
+        std::error_code eec;
+        const auto rel_p = std::filesystem::relative(it->path(), src_root, eec);
+        if (eec || rel_p.empty()) {
+            it.increment(ec);
+            continue;
+        }
+        const std::string rel_utf8 = wide_to_utf8(rel_p.generic_wstring());
+        const std::string_view first = first_path_component(rel_utf8);
+
+        if (it->is_directory(eec) && !eec) {
+            if (equals_ascii_ci(first, ".git") || equals_ascii_ci(first, "__macosx")) {
+                it.disable_recursion_pending();
+            }
+            it.increment(ec);
+            continue;
+        }
+
+        if (it->is_regular_file(eec) && !eec) {
+            if (is_junk_archive_entry(rel_utf8)) {
+                it.increment(ec);
+                continue;
+            }
+            const auto dst_file = staging.dir / rel_p;
+            std::filesystem::create_directories(dst_file.parent_path(), eec);
+            if (eec) {
+                res.error = "Failed to create directory for: " + rel_utf8;
+                return res;
+            }
+            std::filesystem::copy_file(it->path(), dst_file,
+                                       std::filesystem::copy_options::overwrite_existing, eec);
+            if (eec) {
+                res.error = "Failed to copy file: " + rel_utf8 + " (" + eec.message() + ")";
+                return res;
+            }
+            ++copied;
+        }
+
+        it.increment(ec);
+    }
+
+    if (copied == 0) {
+        res.error = "No files found to deploy";
+        return res;
+    }
+
+    if (target_is_reparse) {
+        // Safely unlink an old directory junction without touching its target folder.
+        res.upgraded = true;
+        if (!RemoveDirectoryW(target_dir.c_str())) {
+            res.error = "Failed to remove existing directory junction at target mod folder";
+            return res;
+        }
+        std::filesystem::rename(staging.dir, target_dir, ec);
+        if (ec) {
+            res.error = "Failed to finalize mod deploy: " + ec.message();
+            return res;
+        }
+        staging.armed = false;
+    } else if (std::filesystem::exists(target_dir, ec) && !ec) {
+        res.upgraded = true;
+        const auto old_manifest = target_dir / L"manifest.json";
+        if (std::filesystem::is_regular_file(old_manifest, ec)) {
+            try {
+                std::ifstream fin(old_manifest);
+                auto old_j = nlohmann::json::parse(fin);
+                res.previous_version = old_j.value("version", "");
+            } catch (...) {
+            }
+        }
+
+        TempDirGuard backup;
+        backup.dir = mods_root_canon / (L".gmml_old_" + utf8_to_wide(mod_id) + L"_" + std::to_wstring(GetTickCount64()));
+        std::filesystem::rename(target_dir, backup.dir, ec);
+        if (ec) {
+            res.error = "Failed to replace existing mod folder (is a file locked?): " + ec.message();
+            return res;
+        }
+        backup.armed = true;
+
+        std::filesystem::rename(staging.dir, target_dir, ec);
+        if (ec) {
+            std::error_code restore_ec;
+            std::filesystem::rename(backup.dir, target_dir, restore_ec);
+            if (!restore_ec) backup.armed = false;
+            res.error = "Failed to finalize mod deploy: " + ec.message();
+            return res;
+        }
+        staging.armed = false;
+    } else {
+        std::filesystem::rename(staging.dir, target_dir, ec);
+        if (ec) {
+            res.error = "Failed to finalize mod deploy: " + ec.message();
+            return res;
+        }
+        staging.armed = false;
+    }
+
+    res.ok              = true;
+    res.mod_id          = mod_id;
+    res.mod_name        = mod_name;
+    res.version         = version;
+    res.files_installed = copied;
     return res;
 }
 

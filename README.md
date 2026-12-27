@@ -84,10 +84,24 @@ my-mod/
 └── README.md
 ```
 
-During development, link `mod/` directly into GMML's runtime `mods/` directory with a zero-copy NTFS junction (no manual file copying needed; edits take effect on next game launch, and the launcher's **Pack** button exports a clean `.gmmod` directly from `mod/`):
+Use the bundled **`gmml.exe`** CLI (add `build/bin/` to your `PATH`) to scaffold, deploy, package, and test mods from the terminal:
 
 ```powershell
-New-Item -ItemType Junction -Path "<gmml-bin>\mods\<mod_id>" -Target "<my-mod>\mod"
+# Create a new mod project following the standard layout (with embedded gmml.d.ts)
+gmml new my_mod --name "My Mod" --author YourName
+cd my_mod
+
+# Copy mod/ cleanly into <gmml>/mods/my_mod/ (add --presets to also copy presets/ into data/)
+gmml deploy
+
+# Package mod/ into dist/my_mod-0.1.0.gmmod
+gmml pack
+
+# Launch a game directly with GMML injected
+gmml run "D:\Games\MyGame.exe" --mods my_mod
+
+# Refresh types/gmml.d.ts after upgrading GMML
+gmml update-types
 ```
 
 ## Building from Source
@@ -108,6 +122,7 @@ cd gmml
 
 This builds both x64 and x86 targets and places all binaries in `build/bin/`:
 - `gmml_launcher.exe` — ImGui desktop launcher
+- `gmml.exe` — developer CLI (`new`, `deploy`, `pack`, `install`, `update-types`, `list`, `run`)
 - `gmml_core_x64.dll` / `gmml_core_x86.dll` — injected runtime core DLLs
 - `gmml_inject_x86.exe` — WOW64 helper for launching x86 games from the x64 launcher
 
@@ -115,12 +130,12 @@ This builds both x64 and x86 targets and places all binaries in `build/bin/`:
 
 ```text
 src/
-  common/       # Shared logging, PE inspection, GMValue, Named Pipe IPC
+  common/       # Shared logging, PE inspection, GMValue, Named Pipe IPC, .gmmod packager, launcher core
   core/         # Core DLL, HookBus, Unicode FontAtlas, GM8 & GMS backends, QuickJS engine
   injector_x86/ # 32-bit launch & injection helper
-  launcher/     # ImGui dockable desktop launcher, .gmmod packager, live inspector
-mods/           # Installed & example mods (read-only code & bundled assets, e.g. mods/example_hud)
-data/           # Per-mod persistent user data, configs, and custom assets (data/<mod_id>/)
+  launcher/     # ImGui dockable desktop launcher & live inspector
+  cli/          # Developer CLI tool (gmml.exe) with embedded gmml.d.ts
+mods/           # Example mod source (mods/example_hud)
 docs/           # TypeScript API definitions (docs/gmml.d.ts)
 third_party/    # Local dependencies (imgui, json, miniz, quickjs-ng, safetyhook, zydis)
 ```

@@ -2,8 +2,8 @@
 
 #include "common/ipc_protocol.h"
 #include "common/log.h"
-#include "launcher/mod_package.h"
-#include "launcher/process_launcher.h"
+#include "common/mod_package.h"
+#include "common/process_launcher.h"
 
 #include <windows.h>
 

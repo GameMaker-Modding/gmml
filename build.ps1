@@ -29,7 +29,7 @@ function Invoke-VsBuild {
     }
 }
 
-Invoke-VsBuild -Arch "x64" -Vcvars $vcvars64 -BuildDir "build-x64" -Targets "gmml_core gmml_launcher"
+Invoke-VsBuild -Arch "x64" -Vcvars $vcvars64 -BuildDir "build-x64" -Targets "gmml_core gmml_launcher gmml_cli"
 Invoke-VsBuild -Arch "x86" -Vcvars $vcvars32 -BuildDir "build-x86" -Targets "gmml_core gmml_inject_x86"
 
 Write-Host "`n=== Build Complete ===" -ForegroundColor Green
